@@ -41,6 +41,32 @@ function bot:IsAlive() return self.alive end
 function bot:GetUnitName() return "npc_dota_hero_sniper" end
 function bot:GetPlayerID() return 0 end
 function bot:GetTeam() return 2 end
+function bot:GetLevel() return 3 end
+function bot:GetGold() return 812 end
+function bot:GetAttackRange() return 550 end
+function bot:GetAttackDamage() return 61 end
+function bot:GetCurrentMovementSpeed() return 290 end
+BOT_MODE_NONE = 0
+
+local function mkunit(name, pid, x, y, hp, hpm)
+  local u = {}
+  function u:GetUnitName() return name end
+  function u:GetPlayerID() return pid end
+  function u:GetLocation() return Vector(x, y, 0) end
+  function u:GetHealth() return hp end
+  function u:GetMaxHealth() return hpm end
+  return u
+end
+-- allies include the bot itself (pid 0), as the engine does
+function bot:GetNearbyHeroes(r, enemies, mode)
+  if enemies then return { mkunit("npc_dota_hero_viper", 5, -5000.7, -4800.2, 500, 620) } end
+  return { mkunit("npc_dota_hero_sniper", 0, -7000, -6500, 600, 600), mkunit("npc_dota_hero_lion", 1, -6900, -6400, 480, 560) }
+end
+function bot:GetNearbyLaneCreeps(r, enemies)
+  if enemies then return nil end -- engine may return nil
+  return { mkunit("npc_dota_creep_goodguys_melee", -1, -6000, -5000, 550, 550) }
+end
+function bot:GetNearbyTowers(r, enemies) return {} end
 function bot:Action_MoveToLocation(v) __orders[#__orders + 1] = string.format("move %.1f %.1f", v.x, v.y) end
 function bot:Action_ClearActions(stop) __orders[#__orders + 1] = "clear" end
 __bot = bot
@@ -141,6 +167,21 @@ describe("compiled shim in a Lua VM", () => {
       executed: "",
       fallback: false,
     });
+  });
+
+  it("includes observations and timing in the tick", () => {
+    at(1);
+    think();
+    const tick = JSON.parse(requestBody(1));
+    expect(tick.obs.self).toEqual({ lvl: 3, gold: 812, range: 550, dmg: 61, ms: 290 });
+    expect(tick.obs.eh).toEqual([{ n: "npc_dota_hero_viper", pid: 5, x: -5001, y: -4801, hp: 500, hpm: 620 }]);
+    // the bot itself is filtered out of the ally list
+    expect(tick.obs.ah).toEqual([{ n: "npc_dota_hero_lion", pid: 1, x: -6900, y: -6400, hp: 480, hpm: 560 }]);
+    expect(tick.obs.ac).toEqual([{ n: "npc_dota_creep_goodguys_melee", x: -6000, y: -5000, hp: 550, hpm: 550 }]);
+    expect(tick.obs.ec).toEqual([]); // nil from the engine becomes an empty list
+    expect(tick.obs.et).toEqual([]);
+    expect(typeof tick.think_ms_max).toBe("number");
+    expect(typeof tick.send_ms).toBe("number");
   });
 
   it("keeps one request in flight and throttles sends", () => {

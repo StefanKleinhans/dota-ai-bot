@@ -10,10 +10,15 @@ import {
 } from "./config";
 import { fallbackThink } from "./fallback";
 import { encodeJson } from "./json";
+import { observe } from "./observe";
 import { parseCommand } from "./protocol";
 import { type BotState, getState } from "./state";
 
 let httpMissingLogged = false;
+
+function round2(n: number): number {
+  return Math.floor(n * 100 + 0.5) / 100;
+}
 let lastErrorLogAt = -1000;
 
 /** Called from bot_generic.lua Think() for every bot, every frame. */
@@ -34,6 +39,14 @@ function thinkInner(): void {
   const pid = bot.GetPlayerID();
   const st = getState(pid);
   const now = RealTime();
+  thinkBody(bot, pid, st, now);
+  const ms = (RealTime() - now) * 1000;
+  st.thinkCount += 1;
+  st.thinkMsSum += ms;
+  if (ms > st.thinkMsMax) st.thinkMsMax = ms;
+}
+
+function thinkBody(bot: Unit, pid: number, st: BotState, now: number): void {
 
   if (st.inFlight && now - st.sentAt > REQUEST_TIMEOUT_S) {
     st.inFlight = false; // a late reply is dropped through the reqId check
@@ -63,7 +76,7 @@ function thinkInner(): void {
     st.lastLogAt = now;
     print(
       `[shim] pid=${pid} ok=${st.okCount} err=${st.errCount} rtt=${Math.floor(st.lastRttMs)}ms ` +
-        `fallback=${st.usingFallback} cmd=${st.executedToken}`,
+        `send=${round2(st.lastSendMs)}ms fallback=${st.usingFallback} cmd=${st.executedToken}`,
     );
   }
 }
@@ -79,7 +92,12 @@ function sendTick(bot: Unit, st: BotState, now: number): void {
   }
 
   const loc = bot.GetLocation();
+  const thinkMsAvg = st.thinkCount > 0 ? st.thinkMsSum / st.thinkCount : 0;
   const body = encodeJson({
+    obs: observe(bot),
+    think_ms_max: round2(st.thinkMsMax),
+    think_ms_avg: round2(thinkMsAvg),
+    send_ms: round2(st.lastSendMs),
     pid: bot.GetPlayerID(),
     team: GetTeam(),
     hero: bot.GetUnitName(),
@@ -97,6 +115,9 @@ function sendTick(bot: Unit, st: BotState, now: number): void {
     fallback: st.usingFallback,
   });
 
+  st.thinkMsMax = 0;
+  st.thinkMsSum = 0;
+  st.thinkCount = 0;
   st.reqId += 1;
   const id = st.reqId;
   st.inFlight = true;
@@ -104,6 +125,8 @@ function sendTick(bot: Unit, st: BotState, now: number): void {
 
   const req = CreateHTTPRequest(BRAIN_TICK_URL);
   req.SetHTTPRequestRawPostBody("application/json", body);
+  // Time observation + encoding + request setup. Send() itself is async in the engine.
+  st.lastSendMs = (RealTime() - now) * 1000;
   req.Send((result) => {
     if (id !== st.reqId) return; // a newer request superseded this one
     st.inFlight = false;

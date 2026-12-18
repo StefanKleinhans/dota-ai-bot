@@ -1,0 +1,48 @@
+// What a bot can see, sent to the brain with every tick.
+// The world-state socket isn't available on the normal client (Phase 0 finding),
+// so observations come from the bot API. Field names are short to keep ticks small.
+import type { JsonValue } from "./json";
+
+/** Engine maximum for GetNearby* queries. */
+export const OBSERVE_RADIUS = 1600;
+
+function unitObs(u: Unit, isHero: boolean): JsonValue {
+  const loc = u.GetLocation();
+  return {
+    n: u.GetUnitName(),
+    pid: isHero ? u.GetPlayerID() : undefined,
+    x: Math.floor(loc.x),
+    y: Math.floor(loc.y),
+    hp: u.GetHealth(),
+    hpm: u.GetMaxHealth(),
+  };
+}
+
+function list(units: Unit[] | undefined, isHero: boolean, excludePid?: number): JsonValue[] {
+  const out: JsonValue[] = [];
+  if (units === undefined) return out;
+  for (const u of units) {
+    if (excludePid !== undefined && u.GetPlayerID() === excludePid) continue;
+    out.push(unitObs(u, isHero));
+  }
+  return out;
+}
+
+export function observe(bot: Unit): JsonValue {
+  const pid = bot.GetPlayerID();
+  return {
+    self: {
+      lvl: bot.GetLevel(),
+      gold: bot.GetGold(),
+      range: bot.GetAttackRange(),
+      dmg: bot.GetAttackDamage(),
+      ms: bot.GetCurrentMovementSpeed(),
+    },
+    eh: list(bot.GetNearbyHeroes(OBSERVE_RADIUS, true, BOT_MODE_NONE), true),
+    ah: list(bot.GetNearbyHeroes(OBSERVE_RADIUS, false, BOT_MODE_NONE), true, pid),
+    ec: list(bot.GetNearbyLaneCreeps(OBSERVE_RADIUS, true), false),
+    ac: list(bot.GetNearbyLaneCreeps(OBSERVE_RADIUS, false), false),
+    et: list(bot.GetNearbyTowers(OBSERVE_RADIUS, true), false),
+    at: list(bot.GetNearbyTowers(OBSERVE_RADIUS, false), false),
+  };
+}

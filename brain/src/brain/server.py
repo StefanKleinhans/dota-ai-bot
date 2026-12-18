@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from aiohttp import web
@@ -94,6 +94,19 @@ async def handle_state(request: web.Request) -> web.Response:
     )
 
 
+async def handle_bot(request: web.Request) -> web.Response:
+    """Full last tick (including observations) for one bot: GET /bots/{pid}"""
+    st = request.app[STATE]
+    try:
+        pid = int(request.match_info["pid"])
+    except ValueError:
+        return web.json_response({"error": "pid must be an integer"}, status=400)
+    tick = st.telemetry.last_tick(pid)
+    if tick is None:
+        return web.json_response({"error": f"no ticks from pid {pid}"}, status=404)
+    return web.json_response(asdict(tick))
+
+
 async def handle_health(request: web.Request) -> web.Response:
     return web.Response(text="ok")
 
@@ -104,5 +117,6 @@ def create_app(state: BrainState) -> web.Application:
     app.router.add_post("/tick", handle_tick)
     app.router.add_post("/command", handle_command)
     app.router.add_get("/state", handle_state)
+    app.router.add_get("/bots/{pid}", handle_bot)
     app.router.add_get("/healthz", handle_health)
     return app

@@ -15,6 +15,12 @@ export interface BotState {
   lastLogAt: number;
   okCount: number;
   errCount: number;
+  /** Think timing since the last tick was sent, in ms (RealTime-based). */
+  thinkMsMax: number;
+  thinkMsSum: number;
+  thinkCount: number;
+  /** Time spent building and sending the previous tick, in ms. */
+  lastSendMs: number;
 }
 
 const states: Record<number, BotState> = {};
@@ -36,6 +42,10 @@ export function getState(pid: number): BotState {
       lastLogAt: -1000,
       okCount: 0,
       errCount: 0,
+      thinkMsMax: 0,
+      thinkMsSum: 0,
+      thinkCount: 0,
+      lastSendMs: 0,
     };
     states[pid] = st;
   }

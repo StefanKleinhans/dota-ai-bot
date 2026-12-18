@@ -53,6 +53,14 @@ async def test_patrol_policy_issues_moves(aiohttp_client):
     assert status == 200 and body.startswith("p:1 move ")
 
 
+async def test_bot_endpoint(client):
+    assert (await client.get("/bots/0")).status == 404
+    await post_tick(client, {**TICK, "obs": {"self": {"gold": 99}, "eh": []}})
+    data = await (await client.get("/bots/0")).json()
+    assert data["obs"]["me"]["gold"] == 99
+    assert (await client.get("/bots/abc")).status == 400
+
+
 async def test_state_endpoint(client):
     await post_tick(client)
     resp = await client.get("/state")

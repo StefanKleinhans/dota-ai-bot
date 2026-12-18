@@ -22,9 +22,20 @@ declare interface Unit {
   GetUnitName(): string;
   GetPlayerID(): number;
   GetTeam(): number;
+  GetLevel(): number;
+  GetGold(): number;
+  GetAttackRange(): number;
+  GetAttackDamage(): number;
+  GetCurrentMovementSpeed(): number;
+  /** Radius is capped at 1600 by the engine. May return nil. */
+  GetNearbyHeroes(radius: number, enemies: boolean, mode: number): Unit[] | undefined;
+  GetNearbyLaneCreeps(radius: number, enemies: boolean): Unit[] | undefined;
+  GetNearbyTowers(radius: number, enemies: boolean): Unit[] | undefined;
   Action_MoveToLocation(location: Vector): void;
   Action_ClearActions(stop: boolean): void;
 }
+
+declare const BOT_MODE_NONE: number;
 
 declare interface HTTPResult {
   StatusCode: number;
