@@ -184,19 +184,23 @@ describe("compiled shim in a Lua VM", () => {
     expect(typeof tick.send_ms).toBe("number");
   });
 
-  it("keeps one request in flight and throttles sends", () => {
-    at(1);
+  it("sends once per slot and keeps one request in flight", () => {
+    at(1.0); // slot 6 for pid 0 (interval 0.15)
     think();
-    at(1.05);
-    think(); // still in flight
-    expect(requestCount()).toBe(1);
     respond(1, 200, "b:0 noop");
-    at(1.1);
-    think(); // < SEND_INTERVAL since last send
+    at(1.04);
+    think(); // same slot: no send
     expect(requestCount()).toBe(1);
-    at(1.2);
-    think();
+    at(1.06);
+    think(); // slot 7
     expect(requestCount()).toBe(2);
+    at(1.2);
+    think(); // slot 8, but request 2 is still in flight
+    expect(requestCount()).toBe(2);
+    respond(2, 200, "b:0 noop");
+    at(1.21);
+    think();
+    expect(requestCount()).toBe(3);
   });
 
   it("executes a move once per token, on the next think", () => {

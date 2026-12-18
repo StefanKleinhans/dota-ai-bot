@@ -31,6 +31,9 @@ class Tick:
     think_ms_max: float = 0.0
     think_ms_avg: float = 0.0
     send_ms: float = 0.0
+    send_obs_ms: float = 0.0
+    send_enc_ms: float = 0.0
+    send_http_ms: float = 0.0
 
     @classmethod
     def from_json(cls, d: Any) -> Tick:
@@ -57,6 +60,9 @@ class Tick:
                 think_ms_max=float(d.get("think_ms_max", 0.0)),
                 think_ms_avg=float(d.get("think_ms_avg", 0.0)),
                 send_ms=float(d.get("send_ms", 0.0)),
+                send_obs_ms=float(d.get("send_obs_ms", 0.0)),
+                send_enc_ms=float(d.get("send_enc_ms", 0.0)),
+                send_http_ms=float(d.get("send_http_ms", 0.0)),
             )
         except KeyError as e:
             raise ValueError(f"tick missing field {e}") from None
@@ -85,6 +91,9 @@ class Telemetry:
         self._rtts: dict[int, deque[float]] = {}
         self._think_max: dict[int, deque[float]] = {}
         self._send: dict[int, deque[float]] = {}
+        self._send_obs: dict[int, deque[float]] = {}
+        self._send_enc: dict[int, deque[float]] = {}
+        self._send_http: dict[int, deque[float]] = {}
         self._counts: dict[int, int] = {}
         self._window = window
 
@@ -98,6 +107,9 @@ class Telemetry:
             self._push(self._rtts, tick.pid, tick.rtt_ms)
         self._push(self._think_max, tick.pid, tick.think_ms_max)
         self._push(self._send, tick.pid, tick.send_ms)
+        self._push(self._send_obs, tick.pid, tick.send_obs_ms)
+        self._push(self._send_enc, tick.pid, tick.send_enc_ms)
+        self._push(self._send_http, tick.pid, tick.send_http_ms)
 
     def known_pids(self) -> list[int]:
         return sorted(self._last)
@@ -121,6 +133,11 @@ class Telemetry:
                 "think_ms_max_p50": round(_percentile(think, 0.5), 2),
                 "think_ms_max_p95": round(_percentile(think, 0.95), 2),
                 "send_ms_p95": round(_percentile(send, 0.95), 2),
+                "send_p95_breakdown_ms": {
+                    "obs": round(_percentile(sorted(self._send_obs.get(pid, ())), 0.95), 2),
+                    "enc": round(_percentile(sorted(self._send_enc.get(pid, ())), 0.95), 2),
+                    "http": round(_percentile(sorted(self._send_http.get(pid, ())), 0.95), 2),
+                },
                 "last": {
                     "hero": tick.hero,
                     "dota_time": round(tick.dota_time, 1),

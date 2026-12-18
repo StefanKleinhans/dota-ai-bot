@@ -19,8 +19,13 @@ export interface BotState {
   thinkMsMax: number;
   thinkMsSum: number;
   thinkCount: number;
-  /** Time spent building and sending the previous tick, in ms. */
+  /** Time spent building and sending the previous tick, in ms, total and per step. */
   lastSendMs: number;
+  lastObsMs: number;
+  lastEncMs: number;
+  lastHttpMs: number;
+  /** Send slot of the last tick (see schedule.ts). */
+  lastSlot: number;
 }
 
 const states: Record<number, BotState> = {};
@@ -46,6 +51,10 @@ export function getState(pid: number): BotState {
       thinkMsSum: 0,
       thinkCount: 0,
       lastSendMs: 0,
+      lastObsMs: 0,
+      lastEncMs: 0,
+      lastHttpMs: 0,
+      lastSlot: -1,
     };
     states[pid] = st;
   }

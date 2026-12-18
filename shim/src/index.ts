@@ -12,6 +12,7 @@ import { fallbackThink } from "./fallback";
 import { encodeJson } from "./json";
 import { observe } from "./observe";
 import { parseCommand } from "./protocol";
+import { sendSlot } from "./schedule";
 import { type BotState, getState } from "./state";
 
 let httpMissingLogged = false;
@@ -52,7 +53,9 @@ function thinkBody(bot: Unit, pid: number, st: BotState, now: number): void {
     st.inFlight = false; // a late reply is dropped through the reqId check
     st.errCount += 1;
   }
-  if (!st.inFlight && now - st.lastSendAt >= SEND_INTERVAL_S) {
+  const slot = sendSlot(now, pid, SEND_INTERVAL_S);
+  if (!st.inFlight && slot !== st.lastSlot) {
+    st.lastSlot = slot;
     sendTick(bot, st, now);
   }
 
@@ -76,7 +79,8 @@ function thinkBody(bot: Unit, pid: number, st: BotState, now: number): void {
     st.lastLogAt = now;
     print(
       `[shim] pid=${pid} ok=${st.okCount} err=${st.errCount} rtt=${Math.floor(st.lastRttMs)}ms ` +
-        `send=${round2(st.lastSendMs)}ms fallback=${st.usingFallback} cmd=${st.executedToken}`,
+        `send=${round2(st.lastSendMs)}ms (obs=${round2(st.lastObsMs)} enc=${round2(st.lastEncMs)} ` +
+        `http=${round2(st.lastHttpMs)}) fallback=${st.usingFallback} cmd=${st.executedToken}`,
     );
   }
 }
@@ -93,11 +97,16 @@ function sendTick(bot: Unit, st: BotState, now: number): void {
 
   const loc = bot.GetLocation();
   const thinkMsAvg = st.thinkCount > 0 ? st.thinkMsSum / st.thinkCount : 0;
+  const obs = observe(bot);
+  const tObs = RealTime();
   const body = encodeJson({
-    obs: observe(bot),
+    obs,
     think_ms_max: round2(st.thinkMsMax),
     think_ms_avg: round2(thinkMsAvg),
     send_ms: round2(st.lastSendMs),
+    send_obs_ms: round2(st.lastObsMs),
+    send_enc_ms: round2(st.lastEncMs),
+    send_http_ms: round2(st.lastHttpMs),
     pid: bot.GetPlayerID(),
     team: GetTeam(),
     hero: bot.GetUnitName(),
@@ -114,6 +123,7 @@ function sendTick(bot: Unit, st: BotState, now: number): void {
     executed: st.executedToken,
     fallback: st.usingFallback,
   });
+  const tEnc = RealTime();
 
   st.thinkMsMax = 0;
   st.thinkMsSum = 0;
@@ -126,7 +136,11 @@ function sendTick(bot: Unit, st: BotState, now: number): void {
   const req = CreateHTTPRequest(BRAIN_TICK_URL);
   req.SetHTTPRequestRawPostBody("application/json", body);
   // Time observation + encoding + request setup. Send() itself is async in the engine.
-  st.lastSendMs = (RealTime() - now) * 1000;
+  const tHttp = RealTime();
+  st.lastSendMs = (tHttp - now) * 1000;
+  st.lastObsMs = (tObs - now) * 1000;
+  st.lastEncMs = (tEnc - tObs) * 1000;
+  st.lastHttpMs = (tHttp - tEnc) * 1000;
   req.Send((result) => {
     if (id !== st.reqId) return; // a newer request superseded this one
     st.inFlight = false;
