@@ -1,0 +1,19 @@
+{
+  "name": "dota-bot-shim",
+  "private": true,
+  "type": "module",
+  "description": "Thin in-game bot shim, written in TypeScript and compiled to Lua (TypeScriptToLua).",
+  "scripts": {
+    "build": "tstl -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tstl -p tsconfig.json && vitest run",
+    "deploy": "npm run build && node scripts/deploy.mjs",
+    "deploy:dry": "npm run build && node scripts/deploy.mjs --dry-run",
+    "undeploy": "node scripts/deploy.mjs --remove"
+  },
+  "devDependencies": {
+    "fengari": "^0.1.4",
+    "typescript-to-lua": "^1.28.1",
+    "vitest": "^2.1.8"
+  }
+}

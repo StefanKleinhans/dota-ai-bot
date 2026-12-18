@@ -1,0 +1,108 @@
+"""HTTP endpoints: /tick for the shim, /command and /state for you."""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from aiohttp import web
+
+from .commands import Command, CommandBook
+from .policy import OperatorPolicy, Policy
+from .telemetry import Telemetry, Tick
+from .worldstate import WorldStateClient
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class BrainState:
+    book: CommandBook = field(default_factory=CommandBook)
+    telemetry: Telemetry = field(default_factory=Telemetry)
+    policy: Policy = field(default_factory=OperatorPolicy)
+    worldstate: list[WorldStateClient] = field(default_factory=list)
+
+
+STATE = web.AppKey("brain_state", BrainState)
+
+
+async def handle_tick(request: web.Request) -> web.Response:
+    st = request.app[STATE]
+    try:
+        tick = Tick.from_json(json.loads(await request.text()))
+    except (ValueError, json.JSONDecodeError) as e:
+        log.debug("bad tick: %s", e)
+        return web.Response(status=400, text=f"bad tick: {e}")
+
+    first = st.telemetry.last_tick(tick.pid) is None
+    st.telemetry.record(tick)
+    if first:
+        log.info("bot pid=%d team=%d hero=%s connected", tick.pid, tick.team, tick.hero)
+
+    if st.book.get(tick.pid).source != "operator":
+        cmd = st.policy.decide(tick)
+        if cmd is not None:
+            st.book.set(tick.pid, cmd, source="policy")
+
+    entry = st.book.get(tick.pid)
+    return web.Response(text=entry.command.encode(entry.token))
+
+
+async def handle_command(request: web.Request) -> web.Response:
+    """Body: {"pid": 0 | "all", "kind": "move"|"stop"|"noop"|"release", "x": .., "y": ..}"""
+    st = request.app[STATE]
+    try:
+        data = await request.json()
+        if not isinstance(data, dict):
+            raise ValueError("body must be a JSON object")
+        pids = _resolve_pids(data.get("pid"), st.telemetry.known_pids())
+        if data.get("kind") == "release":
+            for pid in pids:
+                st.book.release(pid)
+            return web.json_response({"released": pids})
+        cmd = Command.from_json(data)
+    except (ValueError, json.JSONDecodeError) as e:
+        return web.json_response({"error": str(e)}, status=400)
+
+    tokens = {str(pid): st.book.set(pid, cmd, source="operator") for pid in pids}
+    log.info("operator: %s -> pids %s", cmd, pids)
+    return web.json_response({"tokens": tokens})
+
+
+def _resolve_pids(raw: Any, known: list[int]) -> list[int]:
+    if raw == "all":
+        if not known:
+            raise ValueError("no bots have connected yet")
+        return known
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError('pid must be an integer or "all"')
+    return [raw]
+
+
+async def handle_state(request: web.Request) -> web.Response:
+    st = request.app[STATE]
+    return web.json_response(
+        {
+            "boot_id": st.book.boot_id,
+            "policy": type(st.policy).__name__,
+            "bots": st.telemetry.summary(),
+            "commands": st.book.snapshot(),
+            "worldstate": [c.summary() for c in st.worldstate],
+        }
+    )
+
+
+async def handle_health(request: web.Request) -> web.Response:
+    return web.Response(text="ok")
+
+
+def create_app(state: BrainState) -> web.Application:
+    app = web.Application(client_max_size=256 * 1024)
+    app[STATE] = state
+    app.router.add_post("/tick", handle_tick)
+    app.router.add_post("/command", handle_command)
+    app.router.add_get("/state", handle_state)
+    app.router.add_get("/healthz", handle_health)
+    return app

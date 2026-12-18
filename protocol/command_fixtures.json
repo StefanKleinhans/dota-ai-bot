@@ -1,0 +1,16 @@
+{
+  "valid": [
+    { "body": "a1b2c3:3 move 1200.5 -300.0", "token": "a1b2c3:3", "kind": "move", "x": 1200.5, "y": -300.0 },
+    { "body": "a1b2c3:0 noop", "token": "a1b2c3:0", "kind": "noop" },
+    { "body": "ffffff:7 stop", "token": "ffffff:7", "kind": "stop" }
+  ],
+  "invalid": [
+    "",
+    "a1b2c3:3",
+    "a1b2c3:3 move 1",
+    "a1b2c3:3 move x y",
+    "a1b2c3:3 move 1 2 3",
+    "a1b2c3:3 fly 1 2",
+    "a1b2c3:3 noop extra"
+  ]
+}
