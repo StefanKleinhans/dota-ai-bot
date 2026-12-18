@@ -23,6 +23,8 @@ function list(units: Unit[] | undefined, isHero: boolean, excludePid?: number): 
   if (units === undefined) return out;
   for (const u of units) {
     if (excludePid !== undefined && u.GetPlayerID() === excludePid) continue;
+    // A unit that just left vision can still be listed, with health -1 at (0, 0).
+    if (u.GetHealth() < 0) continue;
     out.push(unitObs(u, isHero));
   }
   return out;

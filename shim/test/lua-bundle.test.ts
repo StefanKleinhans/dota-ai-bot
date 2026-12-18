@@ -64,7 +64,12 @@ function __newbot(pid, name)
   function bot:Action_ClearActions(stop) __orders[#__orders + 1] = self.pid .. " clear" end
   -- allies include the bot itself, as the engine does
   function bot:GetNearbyHeroes(r, enemies, mode)
-    if enemies then return { mkunit("npc_dota_hero_viper", 5, -5000.7, -4800.2, 500, 620) } end
+    if enemies then
+      local seen = { mkunit("npc_dota_hero_viper", 5, -5000.7, -4800.2, 500, 620) }
+      -- what the engine returns for a unit that just entered fog
+      if __fogged then table.insert(seen, 1, mkunit("npc_dota_hero_lina", 6, 0, 0, -1, -1)) end
+      return seen
+    end
     return { mkunit(self.name, self.pid, -7000, -6500, 600, 600), mkunit("npc_dota_hero_lion", 1, -6900, -6400, 480, 560) }
   end
   function bot:GetNearbyLaneCreeps(r, enemies)
@@ -270,6 +275,32 @@ describe("compiled shim in a Lua VM", () => {
     respond(2, 200, "0 b:1 move 10 20");
     think();
     expect(orders()).toEqual(["0 move 10.0 20.0"]);
+  });
+
+  it("repeats the current command after dying and respawning", () => {
+    at(1.0);
+    think();
+    respond(1, 200, "0 b:1 move 10 20");
+    think();
+    run(L, "__bots[0].alive = false");
+    at(1.06);
+    think();
+    respond(2, 200, "0 b:1 move 10 20");
+    think();
+    expect(orders()).toEqual(["0 move 10.0 20.0"]); // nothing ordered while dead
+    run(L, "__bots[0].alive = true");
+    at(1.2);
+    think();
+    respond(3, 200, "0 b:1 move 10 20"); // same token as before the death
+    think();
+    expect(orders()).toEqual(["0 move 10.0 20.0", "0 move 10.0 20.0"]);
+  });
+
+  it("drops listed enemies that are out of vision", () => {
+    run(L, "__fogged = true");
+    at(1.0);
+    think();
+    expect(batch(1).bots[0].obs.eh.map((u: { pid: number }) => u.pid)).toEqual([5]);
   });
 
   it("ignores bad replies", () => {

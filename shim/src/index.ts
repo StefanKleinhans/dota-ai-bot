@@ -58,6 +58,9 @@ function thinkInner(): void {
 function thinkBody(bot: Unit, pid: number, st: BotState, now: number): void {
   registerMember(pid);
   st.lastSeenAt = now;
+  // Death cancels the current order in game, so forget it: the brain repeats its
+  // command every tick and the bot picks it up again after respawning.
+  if (!bot.IsAlive()) st.executedToken = "";
 
   if (team.inFlight && now - team.sentAt > REQUEST_TIMEOUT_S) {
     team.inFlight = false; // a late reply is dropped through the reqId check
