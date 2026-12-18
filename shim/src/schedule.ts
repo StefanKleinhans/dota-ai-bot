@@ -1,14 +1,17 @@
-// Spreads the bots' ticks across the send interval.
+// Decides when a team sends its batched tick.
 //
-// Live finding (2026-12-18): when several bots on a team send in the same frame,
-// each send blocks for ~3.6 ms behind the previous one, and the 4th/5th bot's Think
-// reaches 7+ ms. Giving each bot its own phase within the interval avoids that.
+// Live findings (2026-12-18): creating an HTTP request blocks for ~3.6 ms per
+// request the engine is still handling. With one request per bot, Dire's bots
+// (whose scripts run after Radiant's each frame) regularly hit 4-7 ms Think times.
+// Now each team sends one batched request per interval, and Dire is offset by half
+// an interval, so the two teams' requests never overlap (RTT is ~12 ms vs a 75 ms gap).
 
-/** Number of distinct phases; one per bot slot on a team. */
-export const PHASES = 5;
+/** Fraction of the interval by which a team's slot boundary is shifted. */
+export function teamPhase(team: number, direTeam: number): number {
+  return team === direTeam ? 0.5 : 0;
+}
 
-/** Index of the send slot `now` falls into, shifted by this bot's phase. */
-export function sendSlot(now: number, pid: number, interval: number): number {
-  const phase = ((pid % PHASES) / PHASES) * interval;
-  return Math.floor((now - phase) / interval);
+/** Index of the send slot `now` falls into for a team with the given phase. */
+export function sendSlot(now: number, phase: number, interval: number): number {
+  return Math.floor((now - phase * interval) / interval);
 }

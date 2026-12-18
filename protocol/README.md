@@ -1,29 +1,42 @@
-# Shim ⇄ Brain protocol (v0)
+# Shim ⇄ Brain protocol (v1: team batches)
 
 The in-game shim (Lua, compiled from `shim/src`) talks to the Python brain over
 HTTP on localhost. Dota's bot API only allows `CreateHTTPRequest` to localhost,
 addressed as `":<port>/<path>"`.
 
-## Request: `POST /tick` (shim → brain)
+## Why batches
 
-Sent by each bot about every 0.15 s of real time, with at most one request in flight per bot.
-Body is JSON:
+Live tests showed that creating an HTTP request blocks for ~3.6 ms for each request
+the engine is still handling. With one request per bot, Dire's bots (whose scripts run
+after Radiant's each frame) regularly hit 4–7 ms `Think` times. So each team now sends
+**one request per 150 ms**, and Dire is offset by half an interval (75 ms), so the
+teams' requests never overlap.
+
+## Request: `POST /team_tick` (shim → brain)
+
+```json
+{ "team": 2, "enc_ms": 0.2, "http_ms": 0.1, "bots": [ <bot snapshot>, ... ] }
+```
+
+`enc_ms` / `http_ms`: time the previous batch took to encode and to set up the request.
+
+Each bot snapshot:
 
 | field | type | meaning |
 |---|---|---|
 | `pid` | int | player id of the bot |
-| `team` | int | 2 = Radiant, 3 = Dire |
+| `team` | int | 2 = Radiant, 3 = Dire (the batch-level `team` is used if missing) |
 | `hero` | string | unit name, e.g. `npc_dota_hero_sniper` |
 | `dota_time` | number | game clock (negative before the horn) |
 | `x`, `y`, `z` | number | hero location |
 | `alive` | bool | |
 | `hp`, `hp_max`, `mana`, `mana_max` | number | |
-| `rtt_ms` | number | round-trip time of the previous request, measured by the shim |
-| `executed` | string | token of the last command the shim executed |
-| `fallback` | bool | true while the shim runs its offline fallback |
+| `rtt_ms` | number | round-trip time of the team's previous request |
+| `executed` | string | token of the last command this bot executed |
+| `fallback` | bool | true while the bot runs its offline fallback |
 | `obs` | object | what the bot sees (below) |
-| `think_ms_max`, `think_ms_avg` | number | `Think` duration since the previous tick, measured with `RealTime()` |
-| `send_ms` | number | time spent building and sending the previous tick |
+| `think_ms_max`, `think_ms_avg` | number | `Think` duration since the previous snapshot (`RealTime()`) |
+| `snap_ms` | number | time the previous snapshot took to build |
 
 `obs` (short keys to keep ticks small):
 
@@ -34,12 +47,12 @@ Body is JSON:
 | `ec` / `ac` | enemy / allied lane creeps within 1600 |
 | `et` / `at` | enemy / allied towers within 1600 |
 
-Each unit is `{n, x, y, hp, hpm}`, and heroes also carry `pid`. An empty list may arrive as
-`[]` or `{}` (empty Lua tables are ambiguous). Debug view: `GET /bots/{pid}`.
+Each unit is `{n, x, y, hp, hpm}`, and heroes also carry `pid`. An empty list (including
+`bots`) may arrive as `[]` or `{}`, because empty Lua tables are ambiguous.
 
 ## Response (brain → shim)
 
-`text/plain`, a single line: `<token> <kind> [args...]`
+`text/plain`, one line per bot: `<pid> <token> <kind> [args...]`
 
 | kind | args | effect |
 |---|---|---|
@@ -47,9 +60,16 @@ Each unit is `{n, x, y, hp, hpm}`, and heroes also carry `pid`. An empty list ma
 | `stop` | – | `Action_ClearActions(true)` |
 | `move` | `<x> <y>` | `Action_MoveToLocation(Vector(x, y, 0))` |
 
-`token` is opaque (`<bootId>:<seq>`). The shim only executes a command when its
-token differs from the last executed one. The brain repeats the current command on
-every tick, so lost replies are harmless and nothing gets spammed.
+`token` is opaque (`<bootId>:<seq>`). A bot only executes a command when its token
+differs from the last one it executed. The brain repeats each bot's current command
+on every tick, so lost replies are harmless and nothing gets spammed. The shim skips
+lines it can't parse.
+
+## Other endpoints
+
+- `POST /tick`: a single snapshot, answered with one line without the pid (v0, kept for tools).
+- `POST /command`: operator commands (see `brain/scripts/send_command.py`).
+- `GET /state`: per-team and per-bot stats. `GET /bots/{pid}`: a bot's full last snapshot.
 
 `command_fixtures.json` holds shared test vectors used by both the TS and Python test
 suites. Change both implementations together.

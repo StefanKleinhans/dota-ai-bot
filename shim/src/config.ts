@@ -1,8 +1,12 @@
 /** Brain endpoint. Dota's bot HTTP API only reaches localhost and takes ":port/path". */
-export const BRAIN_TICK_URL = ":8765/tick";
+export const BRAIN_TICK_URL = ":8765/team_tick";
 
-/** Minimum real-time seconds between ticks for one bot. */
+/** Real-time seconds between batched team ticks. */
 export const SEND_INTERVAL_S = 0.15;
+/** Within a slot, wait at most this long for every bot's fresh snapshot before sending. */
+export const MAX_BATCH_WAIT_S = 0.05;
+/** A bot that hasn't run Think for this long is left out of the batch. */
+export const MEMBER_ACTIVE_S = 1.0;
 /** Give up on an in-flight request after this long; a late reply is ignored. */
 export const REQUEST_TIMEOUT_S = 1.0;
 /** With no good reply for this long, the bot switches to its built-in fallback. */

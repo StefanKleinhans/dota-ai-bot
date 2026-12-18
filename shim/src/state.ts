@@ -1,31 +1,44 @@
+import type { JsonValue } from "./json";
 import type { Command } from "./protocol";
 
-/** Per-bot shim state. All bots of a team share one Lua VM, so state is keyed by player id. */
+/**
+ * Per-bot state. All bots of a team share one Lua VM (and so this module), so state
+ * is keyed by player id. If a VM ever holds one bot only, everything still works and
+ * each batch just contains that one bot.
+ */
 export interface BotState {
-  reqId: number;
-  inFlight: boolean;
-  sentAt: number;
-  lastSendAt: number;
-  lastOkAt: number;
-  lastRttMs: number;
   executedToken: string;
   pending: Command | undefined;
   usingFallback: boolean;
   lastFallbackOrderAt: number;
   lastLogAt: number;
-  okCount: number;
-  errCount: number;
-  /** Think timing since the last tick was sent, in ms (RealTime-based). */
+  lastSeenAt: number;
+  /** Latest snapshot of this bot, and the send slot it was built for. */
+  snapshot: JsonValue | undefined;
+  snapshotSlot: number;
+  lastSnapMs: number;
+  /** Think timing since this bot's last snapshot, in ms (RealTime-based). */
   thinkMsMax: number;
   thinkMsSum: number;
   thinkCount: number;
-  /** Time spent building and sending the previous tick, in ms, total and per step. */
-  lastSendMs: number;
-  lastObsMs: number;
+}
+
+/** State shared by a team: the one in-flight batched request and brain health. */
+export interface TeamState {
+  members: number[];
+  reqId: number;
+  inFlight: boolean;
+  sentAt: number;
+  lastSentSlot: number;
+  currentSlot: number;
+  slotFirstSeenAt: number;
+  lastOkAt: number;
+  lastRttMs: number;
+  okCount: number;
+  errCount: number;
   lastEncMs: number;
   lastHttpMs: number;
-  /** Send slot of the last tick (see schedule.ts). */
-  lastSlot: number;
+  lastBatchSize: number;
 }
 
 const states: Record<number, BotState> = {};
@@ -34,29 +47,42 @@ export function getState(pid: number): BotState {
   let st = states[pid];
   if (st === undefined) {
     st = {
-      reqId: 0,
-      inFlight: false,
-      sentAt: 0,
-      lastSendAt: -1000,
-      lastOkAt: -1000,
-      lastRttMs: 0,
       executedToken: "",
       pending: undefined,
       usingFallback: false,
       lastFallbackOrderAt: -1000,
       lastLogAt: -1000,
-      okCount: 0,
-      errCount: 0,
+      lastSeenAt: -1000,
+      snapshot: undefined,
+      snapshotSlot: -1,
+      lastSnapMs: 0,
       thinkMsMax: 0,
       thinkMsSum: 0,
       thinkCount: 0,
-      lastSendMs: 0,
-      lastObsMs: 0,
-      lastEncMs: 0,
-      lastHttpMs: 0,
-      lastSlot: -1,
     };
     states[pid] = st;
   }
   return st;
+}
+
+export const team: TeamState = {
+  members: [],
+  reqId: 0,
+  inFlight: false,
+  sentAt: 0,
+  lastSentSlot: -1,
+  currentSlot: -1,
+  slotFirstSeenAt: 0,
+  lastOkAt: -1000,
+  lastRttMs: 0,
+  okCount: 0,
+  errCount: 0,
+  lastEncMs: 0,
+  lastHttpMs: 0,
+  lastBatchSize: 0,
+};
+
+export function registerMember(pid: number): void {
+  for (const m of team.members) if (m === pid) return;
+  team.members.push(pid);
 }

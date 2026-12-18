@@ -12,5 +12,23 @@
     "a1b2c3:3 move 1 2 3",
     "a1b2c3:3 fly 1 2",
     "a1b2c3:3 noop extra"
+  ],
+  "team": [
+    {
+      "body": "1 a1b2c3:3 move 1200.5 -300.0\n2 a1b2c3:0 noop\n7 ffffff:7 stop",
+      "commands": [
+        { "pid": 1, "token": "a1b2c3:3", "kind": "move", "x": 1200.5, "y": -300.0 },
+        { "pid": 2, "token": "a1b2c3:0", "kind": "noop" },
+        { "pid": 7, "token": "ffffff:7", "kind": "stop" }
+      ],
+      "badLines": 0
+    }
+  ],
+  "team_tolerant": [
+    {
+      "body": "\n1 a:1 noop\r\nx a:2 noop\n3 a:3 fly\n4.5 a:4 noop\n\n",
+      "commands": [{ "pid": 1, "token": "a:1", "kind": "noop" }],
+      "badLines": 3
+    }
   ]
 }

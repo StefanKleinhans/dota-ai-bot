@@ -1,26 +1,34 @@
 // Shim core. The Lua entry stubs in shim/lua/ require this bundle and call its exports.
+//
+// Per team, per send slot (every 150 ms):
+//   1. each bot's Think builds its own snapshot (observations + status) once;
+//   2. when every active bot has a fresh snapshot (or MAX_BATCH_WAIT_S has passed),
+//      the bot that notices sends ONE batched request for the whole team;
+//   3. the reply holds one command per bot; each bot executes its own in its next Think.
 import {
   BRAIN_STALE_S,
   BRAIN_TICK_URL,
   DIRE_PICKS,
+  MAX_BATCH_WAIT_S,
+  MEMBER_ACTIVE_S,
   RADIANT_PICKS,
   REQUEST_TIMEOUT_S,
   SEND_INTERVAL_S,
   STATUS_LOG_INTERVAL_S,
 } from "./config";
 import { fallbackThink } from "./fallback";
-import { encodeJson } from "./json";
+import { encodeJson, type JsonValue } from "./json";
 import { observe } from "./observe";
-import { parseCommand } from "./protocol";
-import { sendSlot } from "./schedule";
-import { type BotState, getState } from "./state";
+import { parseTeamReply } from "./protocol";
+import { sendSlot, teamPhase } from "./schedule";
+import { type BotState, getState, registerMember, team } from "./state";
 
 let httpMissingLogged = false;
+let lastErrorLogAt = -1000;
 
 function round2(n: number): number {
   return Math.floor(n * 100 + 0.5) / 100;
 }
-let lastErrorLogAt = -1000;
 
 /** Called from bot_generic.lua Think() for every bot, every frame. */
 export function think(this: void): void {
@@ -48,18 +56,32 @@ function thinkInner(): void {
 }
 
 function thinkBody(bot: Unit, pid: number, st: BotState, now: number): void {
+  registerMember(pid);
+  st.lastSeenAt = now;
 
-  if (st.inFlight && now - st.sentAt > REQUEST_TIMEOUT_S) {
-    st.inFlight = false; // a late reply is dropped through the reqId check
-    st.errCount += 1;
-  }
-  const slot = sendSlot(now, pid, SEND_INTERVAL_S);
-  if (!st.inFlight && slot !== st.lastSlot) {
-    st.lastSlot = slot;
-    sendTick(bot, st, now);
+  if (team.inFlight && now - team.sentAt > REQUEST_TIMEOUT_S) {
+    team.inFlight = false; // a late reply is dropped through the reqId check
+    team.errCount += 1;
   }
 
-  const brainHealthy = now - st.lastOkAt < BRAIN_STALE_S;
+  const slot = sendSlot(now, teamPhase(GetTeam(), TEAM_DIRE), SEND_INTERVAL_S);
+  if (team.currentSlot !== slot) {
+    team.currentSlot = slot;
+    team.slotFirstSeenAt = now;
+  }
+  if (st.snapshotSlot !== slot) {
+    st.snapshot = buildSnapshot(bot, st);
+    st.snapshotSlot = slot;
+    st.lastSnapMs = (RealTime() - now) * 1000;
+  }
+  if (!team.inFlight && team.lastSentSlot !== slot) {
+    if (allFresh(slot, now) || now - team.slotFirstSeenAt >= MAX_BATCH_WAIT_S) {
+      team.lastSentSlot = slot;
+      sendBatch(now);
+    }
+  }
+
+  const brainHealthy = now - team.lastOkAt < BRAIN_STALE_S;
   if (brainHealthy) {
     if (st.usingFallback) {
       st.usingFallback = false;
@@ -78,35 +100,31 @@ function thinkBody(bot: Unit, pid: number, st: BotState, now: number): void {
   if (now - st.lastLogAt >= STATUS_LOG_INTERVAL_S) {
     st.lastLogAt = now;
     print(
-      `[shim] pid=${pid} ok=${st.okCount} err=${st.errCount} rtt=${Math.floor(st.lastRttMs)}ms ` +
-        `send=${round2(st.lastSendMs)}ms (obs=${round2(st.lastObsMs)} enc=${round2(st.lastEncMs)} ` +
-        `http=${round2(st.lastHttpMs)}) fallback=${st.usingFallback} cmd=${st.executedToken}`,
+      `[shim] pid=${pid} ok=${team.okCount} err=${team.errCount} rtt=${Math.floor(team.lastRttMs)}ms ` +
+        `batch=${team.lastBatchSize} snap=${round2(st.lastSnapMs)}ms enc=${round2(team.lastEncMs)}ms ` +
+        `http=${round2(team.lastHttpMs)}ms fallback=${st.usingFallback} cmd=${st.executedToken}`,
     );
   }
 }
 
-function sendTick(bot: Unit, st: BotState, now: number): void {
-  st.lastSendAt = now;
-  if (CreateHTTPRequest === undefined) {
-    if (!httpMissingLogged) {
-      httpMissingLogged = true;
-      print("[shim] CreateHTTPRequest is not available in this VM; fallback only");
-    }
-    return;
-  }
+function isActive(pid: number, now: number): boolean {
+  return now - getState(pid).lastSeenAt <= MEMBER_ACTIVE_S;
+}
 
+function allFresh(slot: number, now: number): boolean {
+  for (const pid of team.members) {
+    if (isActive(pid, now) && getState(pid).snapshotSlot !== slot) return false;
+  }
+  return true;
+}
+
+function buildSnapshot(bot: Unit, st: BotState): JsonValue {
   const loc = bot.GetLocation();
-  const thinkMsAvg = st.thinkCount > 0 ? st.thinkMsSum / st.thinkCount : 0;
-  const obs = observe(bot);
-  const tObs = RealTime();
-  const body = encodeJson({
-    obs,
+  const snap: JsonValue = {
+    obs: observe(bot),
     think_ms_max: round2(st.thinkMsMax),
-    think_ms_avg: round2(thinkMsAvg),
-    send_ms: round2(st.lastSendMs),
-    send_obs_ms: round2(st.lastObsMs),
-    send_enc_ms: round2(st.lastEncMs),
-    send_http_ms: round2(st.lastHttpMs),
+    think_ms_avg: round2(st.thinkCount > 0 ? st.thinkMsSum / st.thinkCount : 0),
+    snap_ms: round2(st.lastSnapMs),
     pid: bot.GetPlayerID(),
     team: GetTeam(),
     hero: bot.GetUnitName(),
@@ -119,46 +137,70 @@ function sendTick(bot: Unit, st: BotState, now: number): void {
     hp_max: bot.GetMaxHealth(),
     mana: bot.GetMana(),
     mana_max: bot.GetMaxMana(),
-    rtt_ms: st.lastRttMs,
+    rtt_ms: team.lastRttMs,
     executed: st.executedToken,
     fallback: st.usingFallback,
-  });
-  const tEnc = RealTime();
-
+  };
   st.thinkMsMax = 0;
   st.thinkMsSum = 0;
   st.thinkCount = 0;
-  st.reqId += 1;
-  const id = st.reqId;
-  st.inFlight = true;
-  st.sentAt = now;
+  return snap;
+}
+
+function sendBatch(now: number): void {
+  if (CreateHTTPRequest === undefined) {
+    if (!httpMissingLogged) {
+      httpMissingLogged = true;
+      print("[shim] CreateHTTPRequest is not available in this VM; fallback only");
+    }
+    return;
+  }
+
+  const bots: JsonValue[] = [];
+  for (const pid of team.members) {
+    const s = getState(pid);
+    if (isActive(pid, now) && s.snapshot !== undefined) bots.push(s.snapshot);
+  }
+  const body = encodeJson({
+    team: GetTeam(),
+    enc_ms: round2(team.lastEncMs),
+    http_ms: round2(team.lastHttpMs),
+    bots,
+  });
+  const tEnc = RealTime();
+
+  team.reqId += 1;
+  const id = team.reqId;
+  team.inFlight = true;
+  team.sentAt = now;
+  team.lastBatchSize = bots.length;
 
   const req = CreateHTTPRequest(BRAIN_TICK_URL);
   req.SetHTTPRequestRawPostBody("application/json", body);
-  // Time observation + encoding + request setup. Send() itself is async in the engine.
-  const tHttp = RealTime();
-  st.lastSendMs = (tHttp - now) * 1000;
-  st.lastObsMs = (tObs - now) * 1000;
-  st.lastEncMs = (tEnc - tObs) * 1000;
-  st.lastHttpMs = (tHttp - tEnc) * 1000;
   req.Send((result) => {
-    if (id !== st.reqId) return; // a newer request superseded this one
-    st.inFlight = false;
+    if (id !== team.reqId) return; // a newer request superseded this one
+    team.inFlight = false;
     if (result.StatusCode !== 200) {
-      st.errCount += 1;
+      team.errCount += 1;
       return;
     }
-    const cmd = parseCommand(result.Body);
-    if (cmd === undefined) {
-      st.errCount += 1;
+    const reply = parseTeamReply(result.Body);
+    if (reply.commands.length === 0) {
+      team.errCount += 1;
       return;
     }
     const t = RealTime();
-    st.okCount += 1;
-    st.lastOkAt = t;
-    st.lastRttMs = (t - st.sentAt) * 1000;
-    st.pending = cmd; // executed in the next Think, not inside the HTTP callback
+    team.okCount += 1;
+    team.lastOkAt = t;
+    team.lastRttMs = (t - team.sentAt) * 1000;
+    for (const c of reply.commands) {
+      getState(c.pid).pending = c.command; // executed in that bot's next Think
+    }
   });
+  // Send() itself is async in the engine; this times encoding and request setup.
+  const tHttp = RealTime();
+  team.lastEncMs = (tEnc - now) * 1000;
+  team.lastHttpMs = (tHttp - tEnc) * 1000;
 }
 
 function execute(bot: Unit, st: BotState): void {
@@ -180,10 +222,10 @@ const selectionRequested: Record<number, boolean> = {};
 
 /** Called from hero_selection.lua Think(). Picks the fixed Phase 0 lineup for bot slots. */
 export function heroSelectionThink(this: void): void {
-  const team = GetTeam();
-  const picks = team === TEAM_RADIANT ? RADIANT_PICKS : DIRE_PICKS;
+  const teamId = GetTeam();
+  const picks = teamId === TEAM_RADIANT ? RADIANT_PICKS : DIRE_PICKS;
   let slot = 0;
-  for (const pid of GetTeamPlayers(team)) {
+  for (const pid of GetTeamPlayers(teamId)) {
     if (IsPlayerBot(pid) && !selectionRequested[pid]) {
       const selected = GetSelectedHeroName(pid);
       if (selected === undefined || selected === "") {

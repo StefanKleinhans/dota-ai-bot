@@ -1,4 +1,4 @@
-"""HTTP endpoints: /tick for the shim, /command and /state for you."""
+"""HTTP endpoints: /team_tick (and /tick) for the shim, /command, /state and /bots for you."""
 
 from __future__ import annotations
 
@@ -28,14 +28,8 @@ class BrainState:
 STATE = web.AppKey("brain_state", BrainState)
 
 
-async def handle_tick(request: web.Request) -> web.Response:
-    st = request.app[STATE]
-    try:
-        tick = Tick.from_json(json.loads(await request.text()))
-    except (ValueError, json.JSONDecodeError) as e:
-        log.debug("bad tick: %s", e)
-        return web.Response(status=400, text=f"bad tick: {e}")
-
+def _decide(st: BrainState, tick: Tick) -> str:
+    """Record a bot's tick, let the policy act, and return its encoded current command."""
     first = st.telemetry.last_tick(tick.pid) is None
     st.telemetry.record(tick)
     if first:
@@ -47,7 +41,46 @@ async def handle_tick(request: web.Request) -> web.Response:
             st.book.set(tick.pid, cmd, source="policy")
 
     entry = st.book.get(tick.pid)
-    return web.Response(text=entry.command.encode(entry.token))
+    return entry.command.encode(entry.token)
+
+
+async def handle_tick(request: web.Request) -> web.Response:
+    """Single-bot tick (protocol v0, kept for tools and tests)."""
+    st = request.app[STATE]
+    try:
+        tick = Tick.from_json(json.loads(await request.text()))
+    except (ValueError, json.JSONDecodeError) as e:
+        log.debug("bad tick: %s", e)
+        return web.Response(status=400, text=f"bad tick: {e}")
+    return web.Response(text=_decide(st, tick))
+
+
+async def handle_team_tick(request: web.Request) -> web.Response:
+    """Batched tick for a whole team: {"team", "enc_ms", "http_ms", "bots": [tick, ...]}.
+
+    Reply: one `<pid> <token> <kind> [args]` line per bot.
+    """
+    st = request.app[STATE]
+    try:
+        data = json.loads(await request.text())
+        if not isinstance(data, dict):
+            raise ValueError("body must be a JSON object")
+        team = data.get("team")
+        raw_bots = data.get("bots") or []
+        if isinstance(raw_bots, dict):  # an empty Lua table may arrive as {}
+            raw_bots = list(raw_bots.values())
+        if not isinstance(raw_bots, list):
+            raise ValueError("bots must be a list")
+        ticks = [Tick.from_json({"team": team, **b} if isinstance(b, dict) else b) for b in raw_bots]
+        enc_ms = float(data.get("enc_ms", 0.0))
+        http_ms = float(data.get("http_ms", 0.0))
+    except (ValueError, TypeError, json.JSONDecodeError) as e:
+        log.debug("bad team tick: %s", e)
+        return web.Response(status=400, text=f"bad team tick: {e}")
+
+    if ticks:
+        st.telemetry.record_team(ticks[0].team, enc_ms, http_ms, len(ticks))
+    return web.Response(text="\n".join(f"{t.pid} {_decide(st, t)}" for t in ticks))
 
 
 async def handle_command(request: web.Request) -> web.Response:
@@ -87,6 +120,7 @@ async def handle_state(request: web.Request) -> web.Response:
         {
             "boot_id": st.book.boot_id,
             "policy": type(st.policy).__name__,
+            "teams": st.telemetry.team_summary(),
             "bots": st.telemetry.summary(),
             "commands": st.book.snapshot(),
             "worldstate": [c.summary() for c in st.worldstate],
@@ -115,6 +149,7 @@ def create_app(state: BrainState) -> web.Application:
     app = web.Application(client_max_size=256 * 1024)
     app[STATE] = state
     app.router.add_post("/tick", handle_tick)
+    app.router.add_post("/team_tick", handle_team_tick)
     app.router.add_post("/command", handle_command)
     app.router.add_get("/state", handle_state)
     app.router.add_get("/bots/{pid}", handle_bot)

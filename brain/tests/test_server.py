@@ -67,3 +67,35 @@ async def test_state_endpoint(client):
     data = await resp.json()
     assert data["boot_id"] == "t"
     assert data["bots"]["0"]["last"]["hero"] == "npc_dota_hero_sniper"
+
+
+async def post_team(client, body):
+    resp = await client.post("/team_tick", data=json.dumps(body), headers={"Content-Type": "application/json"})
+    return resp.status, await resp.text()
+
+
+async def test_team_tick_answers_every_bot(client):
+    bots = [{**TICK, "pid": 1}, {**TICK, "pid": 2}]
+    for b in bots:
+        del b["team"]  # the shim sends team per bot, but the batch-level team must suffice
+    status, body = await post_team(client, {"team": 2, "enc_ms": 0.2, "http_ms": 3.6, "bots": bots})
+    assert status == 200 and body == "1 t:0 noop\n2 t:0 noop"
+
+    await client.post("/command", json={"pid": 2, "kind": "move", "x": 100, "y": 200})
+    status, body = await post_team(client, {"team": 2, "bots": bots})
+    assert body.splitlines() == ["1 t:0 noop", "2 t:1 move 100.0 200.0"]
+
+    state = await (await client.get("/state")).json()
+    assert state["teams"]["2"]["batches"] == 2
+    assert state["teams"]["2"]["http_ms_max"] == 3.6
+    assert state["bots"]["1"]["last"]["hero"] == "npc_dota_hero_sniper"
+
+
+async def test_team_tick_tolerates_empty_lua_table(client):
+    assert await post_team(client, {"team": 3, "bots": {}}) == (200, "")
+
+
+@pytest.mark.parametrize("body", [[], {"team": 2, "bots": "x"}, {"team": 2, "bots": [{"pid": 1}]}])
+async def test_team_tick_rejects_bad_input(client, body):
+    status, _ = await post_team(client, body)
+    assert status == 400

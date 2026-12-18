@@ -30,10 +30,7 @@ class Tick:
     obs: Observation = field(default_factory=Observation)
     think_ms_max: float = 0.0
     think_ms_avg: float = 0.0
-    send_ms: float = 0.0
-    send_obs_ms: float = 0.0
-    send_enc_ms: float = 0.0
-    send_http_ms: float = 0.0
+    snap_ms: float = 0.0
 
     @classmethod
     def from_json(cls, d: Any) -> Tick:
@@ -59,10 +56,7 @@ class Tick:
                 obs=Observation.from_json(d.get("obs")),
                 think_ms_max=float(d.get("think_ms_max", 0.0)),
                 think_ms_avg=float(d.get("think_ms_avg", 0.0)),
-                send_ms=float(d.get("send_ms", 0.0)),
-                send_obs_ms=float(d.get("send_obs_ms", 0.0)),
-                send_enc_ms=float(d.get("send_enc_ms", 0.0)),
-                send_http_ms=float(d.get("send_http_ms", 0.0)),
+                snap_ms=float(d.get("snap_ms", 0.0)),
             )
         except KeyError as e:
             raise ValueError(f"tick missing field {e}") from None
@@ -90,10 +84,12 @@ class Telemetry:
         self._last: dict[int, tuple[float, Tick]] = {}
         self._rtts: dict[int, deque[float]] = {}
         self._think_max: dict[int, deque[float]] = {}
-        self._send: dict[int, deque[float]] = {}
-        self._send_obs: dict[int, deque[float]] = {}
-        self._send_enc: dict[int, deque[float]] = {}
-        self._send_http: dict[int, deque[float]] = {}
+        self._snap: dict[int, deque[float]] = {}
+        # per team: request build cost reported by the shim, and batch sizes
+        self._team_enc: dict[int, deque[float]] = {}
+        self._team_http: dict[int, deque[float]] = {}
+        self._team_batch: dict[int, deque[float]] = {}
+        self._team_batches: dict[int, int] = {}
         self._counts: dict[int, int] = {}
         self._window = window
 
@@ -106,10 +102,27 @@ class Telemetry:
         if tick.rtt_ms > 0:
             self._push(self._rtts, tick.pid, tick.rtt_ms)
         self._push(self._think_max, tick.pid, tick.think_ms_max)
-        self._push(self._send, tick.pid, tick.send_ms)
-        self._push(self._send_obs, tick.pid, tick.send_obs_ms)
-        self._push(self._send_enc, tick.pid, tick.send_enc_ms)
-        self._push(self._send_http, tick.pid, tick.send_http_ms)
+        self._push(self._snap, tick.pid, tick.snap_ms)
+
+    def record_team(self, team: int, enc_ms: float, http_ms: float, batch_size: int) -> None:
+        self._team_batches[team] = self._team_batches.get(team, 0) + 1
+        self._push(self._team_enc, team, enc_ms)
+        self._push(self._team_http, team, http_ms)
+        self._push(self._team_batch, team, float(batch_size))
+
+    def team_summary(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for team, n in sorted(self._team_batches.items()):
+            http = sorted(self._team_http.get(team, ()))
+            out[str(team)] = {
+                "batches": n,
+                "batch_size_p50": _percentile(sorted(self._team_batch.get(team, ())), 0.5),
+                "enc_ms_p95": round(_percentile(sorted(self._team_enc.get(team, ())), 0.95), 2),
+                "http_ms_p50": round(_percentile(http, 0.5), 2),
+                "http_ms_p95": round(_percentile(http, 0.95), 2),
+                "http_ms_max": round(http[-1], 2) if http else 0.0,
+            }
+        return out
 
     def known_pids(self) -> list[int]:
         return sorted(self._last)
@@ -124,7 +137,6 @@ class Telemetry:
         for pid, (received, tick) in sorted(self._last.items()):
             rtts = sorted(self._rtts.get(pid, ()))
             think = sorted(self._think_max.get(pid, ()))
-            send = sorted(self._send.get(pid, ()))
             out[str(pid)] = {
                 "age_s": round(now - received, 2),
                 "ticks": self._counts.get(pid, 0),
@@ -132,12 +144,8 @@ class Telemetry:
                 "rtt_ms_p95": round(_percentile(rtts, 0.95), 1),
                 "think_ms_max_p50": round(_percentile(think, 0.5), 2),
                 "think_ms_max_p95": round(_percentile(think, 0.95), 2),
-                "send_ms_p95": round(_percentile(send, 0.95), 2),
-                "send_p95_breakdown_ms": {
-                    "obs": round(_percentile(sorted(self._send_obs.get(pid, ())), 0.95), 2),
-                    "enc": round(_percentile(sorted(self._send_enc.get(pid, ())), 0.95), 2),
-                    "http": round(_percentile(sorted(self._send_http.get(pid, ())), 0.95), 2),
-                },
+                "think_ms_max_max": round(think[-1], 2) if think else 0.0,
+                "snap_ms_p95": round(_percentile(sorted(self._snap.get(pid, ())), 0.95), 2),
                 "last": {
                     "hero": tick.hero,
                     "dota_time": round(tick.dota_time, 1),

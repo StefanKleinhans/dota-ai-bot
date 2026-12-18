@@ -2,8 +2,10 @@
 // a Lua VM written in JS, against a fake Dota bot API. This catches TypeScriptToLua
 // translation problems that the TS-level tests can't see.
 //
-// Caveat: fengari is Lua 5.3, while Dota's bot VM is LuaJIT (5.1). The shim avoids
+// Caveat: fengari is Lua 5.3, while Dota's bot VM is Lua 5.1. The shim avoids
 // version-specific features, but final confirmation still needs the in-game test.
+//
+// Like Dota, all bots of a team run in one VM: tests switch bots with use(pid).
 import { existsSync, readFileSync } from "node:fs";
 import fengari from "fengari";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -14,15 +16,16 @@ const root = new URL("../", import.meta.url);
 const bundlePath = new URL("dist/shim_core.lua", root);
 const read = (rel: string) => readFileSync(new URL(rel, root), "utf8");
 
-// Fake Dota bot API. Tests steer it through __now, __bot and __respond.
+// Fake Dota bot API. Tests steer it through __now, __team, __current, __bots and __respond.
 const MOCK_API = `
 unpack = unpack or table.unpack
 TEAM_RADIANT, TEAM_DIRE = 2, 3
-__now = 0
+BOT_MODE_NONE = 0
+__now, __team = 0, 2
 __log, __orders, __requests, __picks = {}, {}, {}, {}
 function RealTime() return __now end
 function DotaTime() return __now - 90 end
-function GetTeam() return 2 end
+function GetTeam() return __team end
 function GetScriptDirectory() return "bots" end
 function Vector(x, y, z) return { x = x, y = y, z = z } end
 function print(...)
@@ -30,23 +33,6 @@ function print(...)
   for i = 1, select("#", ...) do parts[#parts + 1] = tostring(select(i, ...)) end
   __log[#__log + 1] = table.concat(parts, " ")
 end
-
-local bot = { loc = { x = -7000, y = -6500, z = 128 }, hp = 600, maxhp = 600, alive = true }
-function bot:GetLocation() return Vector(self.loc.x, self.loc.y, self.loc.z) end
-function bot:GetHealth() return self.hp end
-function bot:GetMaxHealth() return self.maxhp end
-function bot:GetMana() return 300 end
-function bot:GetMaxMana() return 300 end
-function bot:IsAlive() return self.alive end
-function bot:GetUnitName() return "npc_dota_hero_sniper" end
-function bot:GetPlayerID() return 0 end
-function bot:GetTeam() return 2 end
-function bot:GetLevel() return 3 end
-function bot:GetGold() return 812 end
-function bot:GetAttackRange() return 550 end
-function bot:GetAttackDamage() return 61 end
-function bot:GetCurrentMovementSpeed() return 290 end
-BOT_MODE_NONE = 0
 
 local function mkunit(name, pid, x, y, hp, hpm)
   local u = {}
@@ -57,20 +43,42 @@ local function mkunit(name, pid, x, y, hp, hpm)
   function u:GetMaxHealth() return hpm end
   return u
 end
--- allies include the bot itself (pid 0), as the engine does
-function bot:GetNearbyHeroes(r, enemies, mode)
-  if enemies then return { mkunit("npc_dota_hero_viper", 5, -5000.7, -4800.2, 500, 620) } end
-  return { mkunit("npc_dota_hero_sniper", 0, -7000, -6500, 600, 600), mkunit("npc_dota_hero_lion", 1, -6900, -6400, 480, 560) }
+
+function __newbot(pid, name)
+  local bot = { pid = pid, name = name, loc = { x = -7000, y = -6500, z = 128 }, hp = 600, maxhp = 600, alive = true }
+  function bot:GetLocation() return Vector(self.loc.x, self.loc.y, self.loc.z) end
+  function bot:GetHealth() return self.hp end
+  function bot:GetMaxHealth() return self.maxhp end
+  function bot:GetMana() return 300 end
+  function bot:GetMaxMana() return 300 end
+  function bot:IsAlive() return self.alive end
+  function bot:GetUnitName() return self.name end
+  function bot:GetPlayerID() return self.pid end
+  function bot:GetTeam() return __team end
+  function bot:GetLevel() return 3 end
+  function bot:GetGold() return 812 end
+  function bot:GetAttackRange() return 550 end
+  function bot:GetAttackDamage() return 61 end
+  function bot:GetCurrentMovementSpeed() return 290 end
+  function bot:Action_MoveToLocation(v) __orders[#__orders + 1] = string.format("%d move %.1f %.1f", self.pid, v.x, v.y) end
+  function bot:Action_ClearActions(stop) __orders[#__orders + 1] = self.pid .. " clear" end
+  -- allies include the bot itself, as the engine does
+  function bot:GetNearbyHeroes(r, enemies, mode)
+    if enemies then return { mkunit("npc_dota_hero_viper", 5, -5000.7, -4800.2, 500, 620) } end
+    return { mkunit(self.name, self.pid, -7000, -6500, 600, 600), mkunit("npc_dota_hero_lion", 1, -6900, -6400, 480, 560) }
+  end
+  function bot:GetNearbyLaneCreeps(r, enemies)
+    if enemies then return nil end -- the engine may return nil
+    return { mkunit("npc_dota_creep_goodguys_melee", -1, -6000, -5000, 550, 550) }
+  end
+  function bot:GetNearbyTowers(r, enemies) return {} end
+  __bots[pid] = bot
+  return bot
 end
-function bot:GetNearbyLaneCreeps(r, enemies)
-  if enemies then return nil end -- engine may return nil
-  return { mkunit("npc_dota_creep_goodguys_melee", -1, -6000, -5000, 550, 550) }
-end
-function bot:GetNearbyTowers(r, enemies) return {} end
-function bot:Action_MoveToLocation(v) __orders[#__orders + 1] = string.format("move %.1f %.1f", v.x, v.y) end
-function bot:Action_ClearActions(stop) __orders[#__orders + 1] = "clear" end
-__bot = bot
-function GetBot() return bot end
+__bots = {}
+__newbot(0, "npc_dota_hero_sniper")
+__current = 0
+function GetBot() return __bots[__current] end
 function GetAncient(team)
   return { GetLocation = function(self) return Vector(-6000, -5800, 0) end }
 end
@@ -110,21 +118,27 @@ function loadEntry(L: LuaState, stubFile: string, envName: string): void {
   );
 }
 
-const json = (L: LuaState, expr: string) => {
-  // Small Lua -> JSON helper for arrays of strings.
-  const s = run(L, `local t = ${expr}; local o = {} for i, v in ipairs(t) do o[i] = string.format("%q", v) end return "[" .. table.concat(o, ",") .. "]"`);
+function luaStrings(L: LuaState, expr: string): string[] {
+  const s = run(
+    L,
+    `local t = ${expr}; local o = {} for i, v in ipairs(t) do o[i] = string.format("%q", v) end return "[" .. table.concat(o, ",") .. "]"`,
+  );
   return JSON.parse((s ?? "[]").replace(/\\\n/g, "\\n")) as string[];
-};
+}
 
 describe("compiled shim in a Lua VM", () => {
   let L: LuaState;
 
-  const think = () => run(L, "BOT.Think()");
+  const use = (pid: number) => run(L, `__current = ${pid}`);
+  const think = (pid = 0) => {
+    use(pid);
+    run(L, "BOT.Think()");
+  };
   const at = (t: number) => run(L, `__now = ${t}`);
-  const log = () => json(L, "__log");
-  const orders = () => json(L, "__orders");
+  const log = () => luaStrings(L, "__log");
+  const orders = () => luaStrings(L, "__orders");
   const requestCount = () => Number(run(L, "return tostring(#__requests)"));
-  const requestBody = (i: number) => run(L, `return __requests[${i}].body`)!;
+  const batch = (i: number) => JSON.parse(run(L, `return __requests[${i}].body`)!);
   const respond = (i: number, status: number, body: string) =>
     run(L, `__respond(${i}, ${status}, ${JSON.stringify(body)})`);
 
@@ -141,7 +155,7 @@ describe("compiled shim in a Lua VM", () => {
   it("picks heroes for bot slots only", () => {
     run(L, "PICK.Think()");
     run(L, "PICK.Think()"); // second call must not re-pick
-    expect(json(L, "__picks")).toEqual([
+    expect(luaStrings(L, "__picks")).toEqual([
       "0=npc_dota_hero_sniper",
       "2=npc_dota_hero_skeleton_king",
       "3=npc_dota_hero_sven",
@@ -149,14 +163,16 @@ describe("compiled shim in a Lua VM", () => {
     ]);
   });
 
-  it("sends a well-formed tick to :8765/tick", () => {
+  it("sends a well-formed team batch to :8765/team_tick", () => {
     at(1);
     think();
     expect(requestCount()).toBe(1);
-    expect(run(L, "return __requests[1].url")).toBe(":8765/tick");
+    expect(run(L, "return __requests[1].url")).toBe(":8765/team_tick");
     expect(run(L, "return __requests[1].ct")).toBe("application/json");
-    const tick = JSON.parse(requestBody(1));
-    expect(tick).toMatchObject({
+    const b = batch(1);
+    expect(b.team).toBe(2);
+    expect(b.bots).toHaveLength(1);
+    expect(b.bots[0]).toMatchObject({
       pid: 0,
       team: 2,
       hero: "npc_dota_hero_sniper",
@@ -169,10 +185,10 @@ describe("compiled shim in a Lua VM", () => {
     });
   });
 
-  it("includes observations and timing in the tick", () => {
+  it("includes observations and timing in each snapshot", () => {
     at(1);
     think();
-    const tick = JSON.parse(requestBody(1));
+    const tick = batch(1).bots[0];
     expect(tick.obs.self).toEqual({ lvl: 3, gold: 812, range: 550, dmg: 61, ms: 290 });
     expect(tick.obs.eh).toEqual([{ n: "npc_dota_hero_viper", pid: 5, x: -5001, y: -4801, hp: 500, hpm: 620 }]);
     // the bot itself is filtered out of the ally list
@@ -181,70 +197,86 @@ describe("compiled shim in a Lua VM", () => {
     expect(tick.obs.ec).toEqual([]); // nil from the engine becomes an empty list
     expect(tick.obs.et).toEqual([]);
     expect(typeof tick.think_ms_max).toBe("number");
-    expect(typeof tick.send_ms).toBe("number");
+    expect(typeof tick.snap_ms).toBe("number");
   });
 
-  it("sends once per slot and keeps one request in flight", () => {
-    at(1.0); // slot 6 for pid 0 (interval 0.15)
-    think();
-    respond(1, 200, "b:0 noop");
-    at(1.04);
-    think(); // same slot: no send
+  it("batches the whole team into one request per slot", () => {
+    run(L, `__newbot(2, "npc_dota_hero_skeleton_king")`);
+    at(1.0);
+    think(0); // only bot 0 known so far: sends alone
+    think(2); // bot 2 joins; same slot already sent
     expect(requestCount()).toBe(1);
-    at(1.06);
-    think(); // slot 7
+    respond(1, 200, "0 b:0 noop");
+
+    at(1.06); // next slot
+    think(0); // bot 2 hasn't refreshed yet: wait
+    expect(requestCount()).toBe(1);
+    think(2); // now everyone is fresh: send
     expect(requestCount()).toBe(2);
-    at(1.2);
-    think(); // slot 8, but request 2 is still in flight
-    expect(requestCount()).toBe(2);
-    respond(2, 200, "b:0 noop");
-    at(1.21);
-    think();
-    expect(requestCount()).toBe(3);
+    expect(batch(2).bots.map((b: { pid: number }) => b.pid)).toEqual([0, 2]);
   });
 
-  it("executes a move once per token, on the next think", () => {
-    at(1);
-    think();
-    respond(1, 200, "b:1 move -6000.0 -5500.0");
-    expect(orders()).toEqual([]); // not inside the HTTP callback
-    think();
-    expect(orders()).toEqual(["move -6000.0 -5500.0"]);
+  it("sends without a slow teammate after the batch wait", () => {
+    run(L, `__newbot(2, "npc_dota_hero_skeleton_king")`);
+    at(1.0);
+    think(0);
+    think(2);
+    respond(1, 200, "0 b:0 noop");
+    at(1.06);
+    think(0); // waits for bot 2
+    at(1.12);
+    think(0); // > 50 ms into the slot: send anyway, with bot 2's older snapshot
+    expect(requestCount()).toBe(2);
+    expect(batch(2).bots).toHaveLength(2);
+  });
 
+  it("routes each command to its bot", () => {
+    run(L, `__newbot(2, "npc_dota_hero_skeleton_king")`);
+    at(1.0);
+    think(0);
+    think(2);
+    respond(1, 200, "0 b:1 move -6000.0 -5500.0\n2 b:2 stop");
+    expect(orders()).toEqual([]); // nothing runs inside the HTTP callback
+    think(0);
+    think(2);
+    expect(orders()).toEqual(["0 move -6000.0 -5500.0", "2 clear"]);
+  });
+
+  it("executes a command once per token", () => {
+    at(1.0);
+    think();
+    respond(1, 200, "0 b:1 move -6000.0 -5500.0");
+    think();
+    at(1.06);
+    think();
+    respond(2, 200, "0 b:1 move -6000.0 -5500.0"); // same token again
+    think();
+    expect(orders()).toEqual(["0 move -6000.0 -5500.0"]);
     at(1.2);
     think();
-    respond(2, 200, "b:1 move -6000.0 -5500.0"); // same token again
-    think();
-    expect(orders()).toEqual(["move -6000.0 -5500.0"]);
-    expect(JSON.parse(requestBody(2)).executed).toBe("b:1");
-
-    at(1.4);
-    think();
-    respond(3, 200, "b:2 stop");
-    think();
-    expect(orders()).toEqual(["move -6000.0 -5500.0", "clear"]);
+    expect(batch(3).bots[0].executed).toBe("b:1");
   });
 
   it("does not mark a command executed while dead", () => {
-    run(L, "__bot.alive = false");
-    at(1);
+    run(L, "__bots[0].alive = false");
+    at(1.0);
     think();
-    respond(1, 200, "b:1 move 10 20");
+    respond(1, 200, "0 b:1 move 10 20");
     think();
     expect(orders()).toEqual([]);
-    run(L, "__bot.alive = true");
-    at(1.2);
+    run(L, "__bots[0].alive = true");
+    at(1.06);
     think();
-    respond(2, 200, "b:1 move 10 20");
+    respond(2, 200, "0 b:1 move 10 20");
     think();
-    expect(orders()).toEqual(["move 10.0 20.0"]);
+    expect(orders()).toEqual(["0 move 10.0 20.0"]);
   });
 
   it("ignores bad replies", () => {
-    at(1);
+    at(1.0);
     think();
     respond(1, 500, "oops");
-    at(1.2);
+    at(1.06);
     think();
     respond(2, 200, "garbage");
     think();
@@ -252,32 +284,37 @@ describe("compiled shim in a Lua VM", () => {
   });
 
   it("falls back when the brain is silent, retreats when hurt, and recovers", () => {
-    run(L, "__bot.hp = 100");
-    at(1);
-    think(); // request 1 never answered
-    at(2.6);
-    think();
+    run(L, "__bots[0].hp = 100");
+    at(1.0);
+    think(); // request 1 never answered; no brain contact yet: fallback
     expect(log()).toContain("[shim] pid=0 brain unreachable, using fallback");
-    expect(orders()).toEqual(["move -6000.0 -5800.0"]);
-    at(3);
+    expect(orders()).toEqual(["0 move -6000.0 -5800.0"]);
+    at(2.6);
+    think(); // request 1 timed out; request 2 sent
+    expect(requestCount()).toBe(2);
+    at(3.0);
     think();
     expect(orders()).toHaveLength(1); // re-order throttled
 
-    // a late reply to the timed-out request is ignored
-    respond(1, 200, "b:9 move 1 1");
-    // the current request succeeds
-    const last = requestCount();
-    respond(last, 200, "b:1 move 50 60");
+    respond(1, 200, "0 b:9 move 1 1"); // late reply to the timed-out request: ignored
+    respond(2, 200, "0 b:1 move 50 60");
     think();
     expect(log()).toContain("[shim] pid=0 brain reachable again, leaving fallback");
-    expect(orders()).toEqual(["move -6000.0 -5800.0", "move 50.0 60.0"]);
+    expect(orders()).toEqual(["0 move -6000.0 -5800.0", "0 move 50.0 60.0"]);
+  });
+
+  it("works for Dire with the offset phase", () => {
+    run(L, "__team = 3");
+    at(1.0);
+    think();
+    expect(batch(1).team).toBe(3);
   });
 
   it("logs once when CreateHTTPRequest is missing", () => {
     run(L, "CreateHTTPRequest = nil");
-    at(1);
+    at(1.0);
     think();
-    at(2);
+    at(2.0);
     think();
     const msgs = log().filter((l) => l.includes("CreateHTTPRequest is not available"));
     expect(msgs).toHaveLength(1);

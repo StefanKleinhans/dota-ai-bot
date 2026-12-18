@@ -50,3 +50,12 @@ def test_book_tokens_are_fresh_and_default_is_noop():
 
     book.release(5)
     assert book.get(5).token == "abc:0"
+
+
+@pytest.mark.parametrize("f", FIXTURES["team"], ids=lambda f: f["body"][:20])
+def test_team_reply_matches_shared_fixtures(f):
+    lines = []
+    for c in f["commands"]:
+        cmd = Command.move(c["x"], c["y"]) if c["kind"] == "move" else Command(Kind(c["kind"]))
+        lines.append(f"{c['pid']} {cmd.encode(c['token'])}")
+    assert "\n".join(lines) == f["body"]

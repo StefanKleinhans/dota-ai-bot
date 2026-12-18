@@ -35,8 +35,8 @@ def test_bad_unit_rejected():
 
 
 def test_tick_carries_obs_and_timing():
-    t = Tick.from_json({"pid": 0, "team": 2, "x": 0, "y": 0, "obs": OBS, "think_ms_max": 7.3, "send_ms": 0.8})
-    assert t.obs.me.level == 3 and t.think_ms_max == 7.3 and t.send_ms == 0.8
+    t = Tick.from_json({"pid": 0, "team": 2, "x": 0, "y": 0, "obs": OBS, "think_ms_max": 7.3, "snap_ms": 0.8})
+    assert t.obs.me.level == 3 and t.think_ms_max == 7.3 and t.snap_ms == 0.8
 
 
 def test_zero_max_hp():

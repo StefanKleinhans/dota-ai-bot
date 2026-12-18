@@ -1,32 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { PHASES, sendSlot } from "../src/schedule";
+import { sendSlot, teamPhase } from "../src/schedule";
 
-describe("sendSlot", () => {
-  const interval = 0.15;
+const RADIANT = 2;
+const DIRE = 3;
+const interval = 0.15;
 
-  it("gives each team slot a different send moment, evenly spread", () => {
-    // Step through two intervals in 1 ms frames; record when each pid's slot changes.
-    const changes: Record<number, number[]> = {};
-    const pids = [5, 6, 7, 8, 9]; // a Dire team
-    const prev: Record<number, number> = {};
-    for (let ms = 0; ms <= 300; ms++) {
-      const t = 100 + ms / 1000;
-      for (const pid of pids) {
-        const s = sendSlot(t, pid, interval);
-        if (prev[pid] !== undefined && s !== prev[pid]) (changes[pid] ??= []).push(ms);
-        prev[pid] = s;
+describe("schedule", () => {
+  it("offsets Dire by half an interval", () => {
+    expect(teamPhase(RADIANT, DIRE)).toBe(0);
+    expect(teamPhase(DIRE, DIRE)).toBe(0.5);
+  });
+
+  it("puts Radiant and Dire slot boundaries 75 ms apart", () => {
+    const boundaries = (phase: number) => {
+      const out: number[] = [];
+      let prev = sendSlot(100, phase, interval);
+      for (let ms = 1; ms <= 300; ms++) {
+        const s = sendSlot(100 + ms / 1000, phase, interval);
+        if (s !== prev) out.push(ms);
+        prev = s;
       }
-    }
-    const firstChange = pids.map((p) => changes[p][0]).sort((a, b) => a - b);
-    expect(new Set(firstChange).size).toBe(PHASES);
-    for (let i = 1; i < firstChange.length; i++) {
-      expect(firstChange[i] - firstChange[i - 1]).toBeGreaterThanOrEqual(29); // ~interval / 5
+      return out;
+    };
+    const r = boundaries(teamPhase(RADIANT, DIRE));
+    const d = boundaries(teamPhase(DIRE, DIRE));
+    expect(r).toHaveLength(2);
+    expect(d).toHaveLength(2);
+    for (const rb of r) {
+      for (const db of d) expect(Math.abs(rb - db)).toBeGreaterThanOrEqual(74);
     }
   });
 
-  it("advances once per interval for a single bot", () => {
+  it("advances once per interval", () => {
     expect(sendSlot(1.0, 0, interval)).toBe(6);
     expect(sendSlot(1.149, 0, interval)).toBe(7);
-    expect(sendSlot(1.151, 0, interval)).toBe(7);
+    expect(sendSlot(1.0, 0.5, interval)).toBe(6); // (1.0 - 0.075) / 0.15 = 6.17
   });
 });
