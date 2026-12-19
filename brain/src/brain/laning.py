@@ -15,6 +15,7 @@ Each tick a bot does the first of these that applies:
 
 from __future__ import annotations
 
+import logging
 import math
 from collections import deque
 from dataclasses import dataclass, field
@@ -25,6 +26,8 @@ from .commands import MAP_LIMIT, Command
 from .observation import UnitObs
 from .spells import Use, spell
 from .telemetry import Tick
+
+log = logging.getLogger(__name__)
 
 Point = tuple[float, float]
 
@@ -227,6 +230,10 @@ class LaningPolicy:
         cast = None if swinging else self._casting.decide(tick, self._situation(tick, bot))
         if cast is not None:
             bot.casting_until = now + cast.busy_s
+            log.info(
+                "pid=%d %s t=%.1f hp=%.0f%% mana=%.0f: %s",
+                tick.pid, tick.hero.removeprefix("npc_dota_hero_"), now, hp * 100, tick.mana, cast.command.encode("").strip(),
+            )
             bot.target = bot.move_target = None  # the cast replaced those orders
             return cast.command
 
