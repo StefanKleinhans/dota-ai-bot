@@ -3,7 +3,7 @@ import random
 import pytest
 
 from brain.commands import Command, Kind
-from brain.laning import FOUNTAIN, POST, TOWER_DANGER, LaningPolicy, dist, lane_at, lane_of
+from brain.laning import FOUNTAIN, LANE_PATHS, POST, TOWER_DANGER, LaningPolicy, dist, lane_at, lane_of
 from brain.telemetry import Tick
 
 MELEE = {"range": 150, "dmg": 60, "ms": 300, "ap": 0.4, "ps": 0, "spa": 1.6}
@@ -57,15 +57,84 @@ def test_does_not_interrupt_its_attack():
     first = pol.decide(tick(ac=OURS, ec=low))
     assert first.kind is Kind.ATTACK
     assert pol.decide(tick(t=60.15, ac=OURS, ec=low)) is None
-    # the target died early: free to act again, but the attack is on cooldown
+    # the target died before the swing: the cooldown isn't spent, so go for the next one
     left = [c for c in low if c["id"] != first.target]
-    assert pol.decide(tick(t=60.3, ac=OURS, ec=left)).kind is Kind.MOVE
+    assert pol.decide(tick(t=60.3, ac=OURS, ec=left)) == Command.attack(left[0]["id"])
 
 
-def test_lane_partners_do_not_share_a_creep():
-    pol, obs = LaningPolicy(), {"ec": [unit(1, 5300, -5800, hp=30)], "ac": [unit(9, 5200, -5900)]}
+def test_cooldown_counts_once_the_hit_is_away():
+    pol = LaningPolicy()
+    assert pol.decide(tick(ac=OURS, ec=[unit(1, -300, -300, hp=30)])) == Command.attack(1)
+    assert pol.decide(tick(t=60.75, ac=OURS, ec=[unit(2, -300, -250, hp=20)])).kind is Kind.MOVE
+
+
+def test_ignores_creeps_that_just_died():
+    cmd = LaningPolicy().decide(tick(ac=OURS, ec=[unit(1, -300, -300, hp=0), unit(2, -300, -250)]))
+    assert cmd.kind is Kind.MOVE
+
+
+def test_melee_walks_up_to_a_creep_that_will_soon_die():
+    far, low = unit(1, -200, -200), unit(2, -330, -60, hp=150)
+    cmd = LaningPolicy().decide(tick(x=-500, y=-500, me=MELEE, ac=OURS, ec=[far, low]))
+    assert cmd.kind is Kind.MOVE and dist((cmd.x, cmd.y), (-330, -60)) <= MELEE["range"] + 50
+
+
+def test_stands_clear_of_creeps_where_the_lane_turns():
+    """Recorded live: Witch Doctor's spot was next to the enemy wave and both waves boxed him in."""
+    ec = [unit(1, -6121, 4693), unit(2, -6203, 4724), unit(3, -6053, 4614), unit(4, -6193, 4594, hp=300)]
+    ac = [unit(11, -6064, 5063), unit(12, -6139, 5119), unit(13, -6068, 5140), unit(14, -6018, 5229)]
+    cmd = LaningPolicy().decide(tick(pid=9, team=3, x=-6099, y=4816, ac=ac, ec=ec))
+    assert cmd.kind is Kind.MOVE
+    assert min(dist((cmd.x, cmd.y), (c["x"], c["y"])) for c in ec) > 400
+
+
+def test_repeats_a_move_order_when_stuck():
+    pol = LaningPolicy()
+    first = pol.decide(tick())
+    assert pol.decide(tick(t=61)) is None
+    assert pol.decide(tick(t=61.7)) == first
+    assert pol.decide(tick(t=62)) is None
+
+
+def test_lane_paths_run_from_each_side_to_the_other():
+    for (team, lane), path in LANE_PATHS.items():
+        assert dist(path.at(path.progress(POST[(team, lane)])), POST[(team, lane)]) < 600
+        assert path.progress(POST[(team, lane)]) < path.progress(POST[(5 - team, lane)])
+        assert path.progress(path.at(3000)) == pytest.approx(3000)
+
+
+def test_lane_partners_split_up_when_two_creeps_are_low():
+    pol = LaningPolicy()
+    obs = {"ec": [unit(1, 5300, -5800, hp=30), unit(2, 5320, -5750, hp=40)], "ac": [unit(9, 5200, -5900)]}
+    first = pol.decide(tick(pid=1, x=5000, y=-5900, **obs))
+    second = pol.decide(tick(pid=2, x=5000, y=-5800, **obs))
+    assert {first.target, second.target} == {1, 2}
+    # the creep our partner is on is left alone while another one will need our hit soon
+    pol, obs["ec"][1]["hp"] = LaningPolicy(), 90
     assert pol.decide(tick(pid=1, x=5000, y=-5900, **obs)) == Command.attack(1)
     assert pol.decide(tick(pid=2, x=5000, y=-5800, **obs)).kind is Kind.MOVE
+
+
+def test_lane_partner_backs_up_the_only_low_creep():
+    pol, obs = LaningPolicy(), {"ec": [unit(1, 5300, -5800, hp=30)], "ac": [unit(9, 5200, -5900)]}
+    assert pol.decide(tick(pid=1, x=5000, y=-5900, **obs)) == Command.attack(1)
+    assert pol.decide(tick(pid=2, x=5000, y=-5800, **obs)) == Command.attack(1)
+
+
+def test_melee_stays_close_to_a_creep_its_partner_attacks():
+    """Recorded live: Wraith King walked off whenever Lion reserved the creep, and never attacked."""
+    pol = LaningPolicy()
+    obs = {"ec": [unit(1, 5300, -5800, hp=30), unit(2, 5500, -5700, hp=110)], "ac": [unit(9, 5200, -5900)]}
+    assert pol.decide(tick(pid=1, x=5000, y=-5900, **obs)) == Command.attack(1)
+    cmd = pol.decide(tick(pid=2, x=5000, y=-5800, me=MELEE, **obs))
+    assert cmd.kind is Kind.MOVE and dist((cmd.x, cmd.y), (5300, -5800)) <= MELEE["range"] + 50
+
+
+def test_lane_partner_may_finish_a_creep_once_the_hit_has_landed():
+    pol, obs = LaningPolicy(), {"ac": [unit(9, 5200, -5900)]}
+    assert pol.decide(tick(pid=1, x=5000, y=-5900, ec=[unit(1, 5300, -5800, hp=30)], **obs)) == Command.attack(1)
+    cmd = pol.decide(tick(t=61.2, pid=2, x=5000, y=-5800, ec=[unit(1, 5300, -5800, hp=4)], **obs))
+    assert cmd == Command.attack(1)
 
 
 def test_retreats_until_healed_then_returns():

@@ -38,6 +38,20 @@ POST: dict[tuple[int, str], Point] = {
     (DIRE, BOT): (6250, -2000),
 }
 
+# The route creeps walk, from the Radiant to the Dire side. Recorded from a live match
+# (medians of creep positions); only the points inside each base are estimates.
+PATH: dict[str, tuple[Point, ...]] = {
+    TOP: (
+        (-6600, -4000), (-6500, 1100), (-6560, 1720), (-6490, 2570), (-6380, 3080), (-6300, 3730), (-6190, 4700),
+        (-6050, 5170), (-5600, 5600), (-5000, 5750), (-4340, 5890), (-3270, 6090), (3500, 5800),
+    ),
+    MID: ((-4500, -4000), (-820, -700), (-70, -10), (940, 660), (2450, 1820), (3800, 3030)),
+    BOT: (
+        (-4000, -6100), (3230, -6200), (4500, -6070), (5230, -5910), (5670, -5650), (5940, -5320), (6120, -4420),
+        (6280, -3970), (6360, -3200), (6470, -2560), (6340, 3000),
+    ),
+}
+
 RETREAT_HP = 0.35
 RETURN_HP = 0.80
 TOWER_DANGER = 900.0  # tower range is 700, plus hull sizes and a margin
@@ -48,11 +62,14 @@ HULL = 50.0  # attack range is measured between hulls, positions between centres
 LATENCY_S = 0.12  # order decided -> executed in game: half a tick, RTT, next Think
 TURN_S = 0.08
 MIN_DAMAGE = 0.94  # attack damage is an average; plan for a low roll
-DPS_WINDOW_S = 2.0
-# Count on only part of the damage our creeps should do before our hit lands. A late hit
-# still kills; an early one leaves the creep alive and wastes the cooldown.
-EXPECTED_DAMAGE_SHARE = 0.6
-MOVE_EPSILON = 100.0
+DPS_WINDOW_S = 1.0
+# Count on only part of the damage our creeps should do before our hit lands: their hits
+# come in bursts. Chosen on 118 creep deaths recorded live (2026-12-19): 0.8 over 1 s would
+# have killed 50% (melee) and 53% (ranged), against 51% and 33% for 0.6 over 2 s.
+EXPECTED_DAMAGE_SHARE = 0.8
+SOON_HITS = 3.0  # walk into reach of a creep once it has this many of our hits left
+MOVE_EPSILON = 60.0
+STUCK_S = 1.5  # repeat a move order if the bot hasn't moved for this long
 
 
 def lane_of(pid: int) -> str:
@@ -84,6 +101,41 @@ def pos(u: UnitObs | Tick) -> Point:
     return (u.x, u.y)
 
 
+class LanePath:
+    """A lane as a line from our side to the enemy's, measured by distance walked."""
+
+    def __init__(self, points: tuple[Point, ...]) -> None:
+        self.points = points
+        self.starts = [0.0]
+        for a, b in zip(points, points[1:]):
+            self.starts.append(self.starts[-1] + dist(a, b))
+
+    def progress(self, p: Point) -> float:
+        """How far along the lane the closest point to `p` is."""
+        best = (math.inf, 0.0)
+        for a, b, start in zip(self.points, self.points[1:], self.starts):
+            n = dist(a, b)
+            along = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / n
+            along = max(0.0, min(n, along))
+            best = min(best, (dist(p, toward(a, b, along)), start + along))
+        return best[1]
+
+    def at(self, progress: float, side: float = 0.0) -> Point:
+        """The point this far along the lane, `side` units to its left (negative: right)."""
+        for a, b, start in zip(self.points, self.points[1:], self.starts):
+            n = dist(a, b)
+            if progress <= start + n or b == self.points[-1]:
+                x, y = toward(a, b, max(0.0, min(n, progress - start)))
+                return (x - (b[1] - a[1]) / n * side, y + (b[0] - a[0]) / n * side)
+        raise AssertionError("a lane has at least two points")
+
+
+LANE_PATHS: dict[tuple[int, str], LanePath] = {
+    **{(RADIANT, lane): LanePath(points) for lane, points in PATH.items()},
+    **{(DIRE, lane): LanePath(points[::-1]) for lane, points in PATH.items()},
+}
+
+
 def damage_factor(creep: UnitObs) -> float:
     """Share of a hero's attack damage a lane creep actually takes."""
     if "siege" in creep.name:
@@ -97,9 +149,13 @@ def damage_factor(creep: UnitObs) -> float:
 class _Bot:
     retreating: bool = False
     move_target: Point | None = None
+    moved_at: float = -1e9  # when and where the bot was last seen moving
+    moved_from: Point = (0.0, 0.0)
     target: int | None = None
     busy_until: float = -1e9  # attack wind-up in progress
+    launch_at: float = -1e9  # when the hit leaves our hands
     ready_at: float = -1e9  # next attack available
+    ready_before: float = -1e9  # what ready_at was before the current attack
     attacks: int = 0
 
 
@@ -140,6 +196,8 @@ class LaningPolicy:
         bot = self._bots.setdefault(tick.pid, _Bot())
         self._track(tick)
         me = pos(tick)
+        if dist(me, bot.moved_from) > 25:
+            bot.moved_at, bot.moved_from = now, me
 
         hp = tick.hp / tick.hp_max if tick.hp_max > 0 else 1.0
         if hp < RETREAT_HP:
@@ -147,29 +205,34 @@ class LaningPolicy:
         elif hp >= RETURN_HP:
             bot.retreating = False
         if bot.retreating:
-            return self._move(bot, me, FOUNTAIN[tick.team])
+            return self._move(bot, tick, FOUNTAIN[tick.team])
 
         for tower in tick.obs.enemy_towers:
             if dist(me, pos(tower)) < TOWER_DANGER:
-                return self._move(bot, me, toward(pos(tower), me, TOWER_DANGER + 150))
+                return self._move(bot, tick, toward(pos(tower), me, TOWER_DANGER + 150))
 
         if bot.target is not None:
-            if now < bot.busy_until and any(c.id == bot.target for c in tick.obs.enemy_creeps):
+            alive = any(c.id == bot.target for c in self._enemies(tick))
+            if alive and now < bot.busy_until:
                 return None
+            if not alive and now < bot.launch_at:
+                bot.ready_at = bot.ready_before  # it died before we swung: no cooldown spent
             bot.target = None
             bot.move_target = None  # the attack replaced the move order, so order it again
 
-        return self._last_hit(tick, bot) or self._move(bot, me, self._stand(tick))
+        return self._last_hit(tick, bot) or self._move(bot, tick, self._stand(tick))
 
     # --- last-hitting -----------------------------------------------------------------
 
     def _last_hit(self, tick: Tick, bot: _Bot) -> Command | None:
         now, me, stats = tick.dota_time, pos(tick), tick.obs.me
         best: tuple[float, UnitObs, float] | None = None  # (predicted hp, creep, walk time)
-        for c in tick.obs.enemy_creeps:
-            claim = self._claims.get((tick.team, c.id))
-            if claim and claim[0] != tick.pid and now < claim[1]:
-                continue
+        creeps = self._enemies(tick)
+        # About half of all attempts miss, so back up the lane partner's attack, unless another
+        # creep will need our hit soon.
+        free = [c for c in creeps if not self._claimed(tick, c)]
+        needed = any(c.hp <= 2 * stats.attack_damage and dist(me, pos(c)) < 900 for c in free)
+        for c in free if needed else creeps:
             gap = dist(me, pos(c)) - stats.attack_range - HULL
             if gap > MAX_CHASE or self._tower_covers(tick, toward(me, pos(c), max(0.0, gap))):
                 continue
@@ -190,10 +253,16 @@ class LaningPolicy:
         _, creep, walk = best
         swing_at = max(now + LATENCY_S + TURN_S + walk, bot.ready_at)
         bot.target = creep.id
-        bot.busy_until = swing_at + stats.attack_point + 0.1
+        bot.launch_at = swing_at + stats.attack_point
+        bot.busy_until = bot.launch_at + 0.1
+        bot.ready_before = bot.ready_at
         bot.ready_at = swing_at + stats.attack_interval
         bot.attacks += 1
-        self._claims[(tick.team, creep.id)] = (tick.pid, bot.busy_until + 0.3)
+        flight = 0.0
+        if stats.attack_range > MELEE_RANGE and stats.projectile_speed > 0:
+            flight = min(dist(me, pos(creep)), stats.attack_range) / stats.projectile_speed
+        # Once our hit has landed, the lane partner may finish the creep.
+        self._claims[(tick.team, creep.id)] = (tick.pid, bot.busy_until + flight)
         return Command.attack(creep.id)
 
     def _track(self, tick: Tick) -> None:
@@ -206,43 +275,72 @@ class LaningPolicy:
 
     # --- positioning ------------------------------------------------------------------
 
+    @staticmethod
+    def _enemies(tick: Tick) -> list[UnitObs]:
+        # A creep that just died is still reported for a moment, with no health.
+        return [c for c in tick.obs.enemy_creeps if c.hp > 0]
+
     def _stand(self, tick: Tick) -> Point:
-        lane = lane_of(tick.pid)
-        home, post = FOUNTAIN[tick.team], POST[(tick.team, lane)]
+        lane, stats = lane_of(tick.pid), tick.obs.me
+        home, post, path = FOUNTAIN[tick.team], POST[(tick.team, lane)], LANE_PATHS[(tick.team, lane)]
+        ranged = stats.attack_range > MELEE_RANGE
+        back = max(250.0, stats.attack_range * 0.85) if ranged else 220.0
+
         # All lanes meet in the base, so creeps near the fountain don't count as ours.
         ours = [c for c in tick.obs.ally_creeps if lane_at(pos(c)) == lane and dist(pos(c), home) > 5000]
-        if not ours:
-            return post
-        front = max(ours, key=lambda c: dist(pos(c), home))
-
-        enemies = [c for c in tick.obs.enemy_creeps if dist(pos(c), pos(front)) < 900]
-        if enemies:
-            nearest = min(enemies, key=lambda c: dist(pos(c), pos(front)))
-            ranged = tick.obs.me.attack_range > MELEE_RANGE
-            back = max(250.0, tick.obs.me.attack_range * 0.85) if ranged else 250.0
-            centre = (sum(c.x for c in ours) / len(ours), sum(c.y for c in ours) / len(ours))
-            # Behind our creeps as seen from the enemy wave.
-            away = centre if dist(centre, pos(nearest)) > 50 else post
-            spot = toward(pos(nearest), away, back)
+        enemies = [c for c in self._enemies(tick) if lane_at(pos(c)) == lane]
+        if ours:
+            front = max(ours, key=lambda c: path.progress(pos(c)))
+            near = [c for c in enemies if dist(pos(c), pos(front)) < 900]
+            along = path.progress(pos(front)) - (100 if near else 300)
         else:
-            spot = toward(pos(front), home, 300)
+            near = [c for c in enemies if dist(pos(c), post) < 1500]
+            if not near:
+                return post
+            along = path.progress(post)
+        if near:
+            # Measured from the enemy creep nearest our side, so none end up behind us.
+            along = min(along, min(path.progress(pos(c)) for c in near) - back)
 
-        for tower in tick.obs.enemy_towers:
-            if dist(spot, pos(tower)) < TOWER_DANGER + 100:
-                spot = toward(pos(tower), pos(tick), TOWER_DANGER + 100)
         # Two bots in a lane stand side by side instead of fighting for one spot.
         side = 110.0 if tick.pid % 2 else -110.0
-        ahead = toward((0.0, 0.0), (pos(front)[0] - home[0], pos(front)[1] - home[1]), 1.0)
-        return (spot[0] - ahead[1] * side, spot[1] + ahead[0] * side)
+        spot = path.at(along, side)
+        while along > 0 and self._near_tower(tick, spot):
+            along -= 100
+            spot = path.at(along, side)
+
+        if ours:
+            soon = [
+                c for c in near
+                if c.hp <= SOON_HITS * stats.attack_damage and dist(pos(c), pos(tick)) < 700
+            ]
+            if soon:
+                c = min(soon, key=lambda c: c.hp)
+                reach = stats.attack_range + HULL - 30
+                close = toward(pos(c), spot, reach)
+                clear = not ranged or all(dist(close, pos(e)) > 300 for e in near)
+                if dist(spot, pos(c)) > reach and clear and not self._near_tower(tick, close):
+                    return close
+        return spot
+
+    @staticmethod
+    def _near_tower(tick: Tick, p: Point) -> bool:
+        return any(dist(p, pos(t)) < TOWER_DANGER + 100 for t in tick.obs.enemy_towers)
+
+    def _claimed(self, tick: Tick, creep: UnitObs) -> bool:
+        claim = self._claims.get((tick.team, creep.id))
+        return claim is not None and claim[0] != tick.pid and tick.dota_time < claim[1]
 
     def _tower_covers(self, tick: Tick, p: Point) -> bool:
         return any(dist(p, pos(t)) < TOWER_DANGER for t in tick.obs.enemy_towers)
 
-    def _move(self, bot: _Bot, me: Point, to: Point) -> Command | None:
+    def _move(self, bot: _Bot, tick: Tick, to: Point) -> Command | None:
         to = (max(-MAP_LIMIT, min(MAP_LIMIT, to[0])), max(-MAP_LIMIT, min(MAP_LIMIT, to[1])))
         bot.target = None
-        if bot.move_target is not None and dist(bot.move_target, to) < MOVE_EPSILON:
+        stuck = dist(pos(tick), to) > 150 and tick.dota_time - bot.moved_at > STUCK_S
+        if bot.move_target is not None and dist(bot.move_target, to) < MOVE_EPSILON and not stuck:
             return None
         bot.move_target = to
+        bot.moved_at = tick.dota_time
         return Command.move(*to)
 
