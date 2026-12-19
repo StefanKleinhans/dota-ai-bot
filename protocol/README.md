@@ -42,10 +42,21 @@ Each bot snapshot:
 
 | key | content |
 |---|---|
-| `self` | `{lvl, gold, range, dmg, ms}`: level, gold, attack range, attack damage, move speed. Optional: `{ap, ps, spa, lh}`: attack point (s), projectile speed, seconds per attack, last hits |
+| `self` | `{lvl, gold, range, dmg, ms}`: level, gold, attack range, attack damage, move speed. Optional: `{ap, ps, spa, lh}`: attack point (s), projectile speed, seconds per attack, last hits; `id`: the bot's own unit id; `{byHero, byCreep, byTower}`: damaged by these in the last second |
 | `eh` / `ah` | enemy / allied heroes within 1600 (allies exclude the bot itself) |
 | `ec` / `ac` | enemy / allied lane creeps within 1600 |
 | `et` / `at` | enemy / allied towers within 1600 |
+
+Units also carry attack details, each left out if the game doesn't provide it:
+
+| key | content |
+|---|---|
+| `tgt` | id of the unit it's attacking |
+| `dmg`, `ap`, `spa`, `ps` | attack damage, attack point (s), seconds per attack, projectile speed |
+| `la` | seconds since its last attack (`GameTime()` minus `GetLastAttackTime()`) |
+| `act`, `cyc` | creeps: animation activity and progress (0 to 1) |
+| `inc` | creeps: attack projectiles heading for it, as `[{d: distance, by: shooter id}]` |
+| `range` | heroes: attack range |
 
 Each unit is `{id, n, x, y, hp, hpm}` (`id` is handed out by the shim, per team), and heroes also carry `pid`. An empty list (including
 `bots`) may arrive as `[]` or `{}`, because empty Lua tables are ambiguous.

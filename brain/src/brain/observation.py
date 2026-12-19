@@ -6,6 +6,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+def _opt(d: dict, key: str) -> float | None:
+    v = d.get(key)
+    return float(v) if v is not None else None
+
+
 @dataclass(frozen=True, slots=True)
 class UnitObs:
     name: str
@@ -15,6 +20,17 @@ class UnitObs:
     hp_max: float
     pid: int | None = None
     id: int = 0  # handed out by the shim, unique per team
+    # Attack details. None when the shim couldn't read them.
+    target: int | None = None  # id of the unit it's attacking
+    damage: float | None = None
+    attack_point: float | None = None
+    interval: float | None = None
+    projectile_speed: float | None = None
+    since_attack: float | None = None  # seconds since its last attack
+    activity: int | None = None
+    cycle: float | None = None  # animation progress, 0 to 1
+    attack_range: float | None = None  # heroes only
+    incoming: tuple[tuple[float, int], ...] = ()  # attack projectiles: (distance, shooter id)
 
     @property
     def hp_frac(self) -> float:
@@ -34,6 +50,16 @@ class UnitObs:
                 hp_max=float(d.get("hpm", 0)),
                 pid=int(pid) if pid is not None else None,
                 id=int(d.get("id", 0)),
+                target=int(d["tgt"]) if d.get("tgt") is not None else None,
+                damage=_opt(d, "dmg"),
+                attack_point=_opt(d, "ap"),
+                interval=_opt(d, "spa"),
+                projectile_speed=_opt(d, "ps"),
+                since_attack=_opt(d, "la"),
+                activity=int(d["act"]) if d.get("act") is not None else None,
+                cycle=_opt(d, "cyc"),
+                attack_range=_opt(d, "range"),
+                incoming=tuple((float(p["d"]), int(p["by"])) for p in d.get("inc") or ()),
             )
         except KeyError as e:
             raise ValueError(f"unit missing field {e}") from None
@@ -53,6 +79,11 @@ class SelfObs:
     projectile_speed: float = 900.0
     attack_interval: float = 1.6
     last_hits: int | None = None
+    id: int | None = None
+    # Damaged by these within the last second
+    hit_by_hero: bool = False
+    hit_by_creep: bool = False
+    hit_by_tower: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +122,10 @@ class Observation:
                 projectile_speed=float(s.get("ps", 900)),
                 attack_interval=float(s.get("spa", 1.6)),
                 last_hits=int(s["lh"]) if s.get("lh") is not None else None,
+                id=int(s["id"]) if s.get("id") is not None else None,
+                hit_by_hero=bool(s.get("byHero")),
+                hit_by_creep=bool(s.get("byCreep")),
+                hit_by_tower=bool(s.get("byTower")),
             ),
             enemy_heroes=units("eh"),
             ally_heroes=units("ah"),

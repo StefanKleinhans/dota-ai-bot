@@ -25,6 +25,7 @@ __now, __team = 0, 2
 __log, __orders, __requests, __picks = {}, {}, {}, {}
 function RealTime() return __now end
 function DotaTime() return __now - 90 end
+function GameTime() return __now + 7 end
 function GetTeam() return __team end
 function GetScriptDirectory() return "bots" end
 function Vector(x, y, z) return { x = x, y = y, z = z } end
@@ -47,6 +48,23 @@ end
 -- one lasting handle, unlike the heroes below which get a new one per query
 __creep = mkunit("npc_dota_creep_goodguys_melee", -1, -6000, -5000, 550, 550)
 function __creep:IsAlive() return not __creep_dead end
+-- full attack information, which the other fake units don't have
+__foe = mkunit("npc_dota_creep_badguys_ranged", -1, -5900, -5000, 120, 300)
+function __creep:GetAttackTarget() return __foe end
+function __creep:GetAttackDamage() return 21 end
+function __creep:GetAttackPoint() return 0.467 end
+function __creep:GetSecondsPerAttack() return 1 end
+function __creep:GetAttackProjectileSpeed() return 0 end
+function __creep:GetLastAttackTime() return GameTime() - 0.25 end
+function __creep:GetAnimActivity() return 1503 end
+function __creep:GetAnimCycle() __cycle_reads = (__cycle_reads or 0) + 1 return 0.3 end
+function __creep:GetIncomingTrackingProjectiles()
+  return {
+    { location = Vector(-5700, -5400, 0), caster = __foe, is_attack = true },
+    { location = Vector(-5700, -5400, 0), caster = __foe, is_attack = false }, -- a spell
+    { location = Vector(-5700, -5400, 0), is_attack = true }, -- shooter not visible
+  }
+end
 
 function __newbot(pid, name)
   local bot = { pid = pid, name = name, loc = { x = -7000, y = -6500, z = 128 }, hp = 600, maxhp = 600, alive = true }
@@ -69,6 +87,8 @@ function __newbot(pid, name)
   function bot:GetAttackProjectileSpeed() return 3000 end
   function bot:GetSecondsPerAttack() error("not in this API version") end
   function bot:GetLastHits() return 4 end
+  function bot:WasRecentlyDamagedByAnyHero(s) return true end
+  function bot:WasRecentlyDamagedByCreep(s) return false end
   function bot:Action_AttackUnit(u, once) __orders[#__orders + 1] = self.pid .. " attack " .. u:GetUnitName() .. " " .. tostring(once) end
   function bot:Action_ClearActions(stop) __orders[#__orders + 1] = self.pid .. " clear" end
   -- allies include the bot itself, as the engine does
@@ -203,15 +223,41 @@ describe("compiled shim in a Lua VM", () => {
     at(1);
     think();
     const tick = batch(1).bots[0];
-    expect(tick.obs.self).toEqual({ lvl: 3, gold: 812, range: 550, dmg: 61, ms: 290, ap: 0.17, ps: 3000, lh: 4 }); // failing spa is left out
+    expect(tick.obs.self).toEqual({
+      id: expect.any(Number), lvl: 3, gold: 812, range: 550, dmg: 61, ms: 290, ap: 0.17, ps: 3000, lh: 4, byHero: true, byCreep: false,
+    }); // calls that fail (spa, byTower) are left out
     expect(tick.obs.eh).toEqual([{ id: expect.any(Number), n: "npc_dota_hero_viper", pid: 5, x: -5001, y: -4801, hp: 500, hpm: 620 }]);
     // the bot itself is filtered out of the ally list
     expect(tick.obs.ah).toEqual([{ id: expect.any(Number), n: "npc_dota_hero_lion", pid: 1, x: -6900, y: -6400, hp: 480, hpm: 560 }]);
-    expect(tick.obs.ac).toEqual([{ id: expect.any(Number), n: "npc_dota_creep_goodguys_melee", x: -6000, y: -5000, hp: 550, hpm: 550 }]);
+    expect(tick.obs.ac).toMatchObject([{ id: expect.any(Number), n: "npc_dota_creep_goodguys_melee", x: -6000, y: -5000, hp: 550, hpm: 550 }]);
     expect(tick.obs.ec).toEqual([]); // nil from the engine becomes an empty list
     expect(tick.obs.et).toEqual([]);
     expect(typeof tick.think_ms_max).toBe("number");
     expect(typeof tick.snap_ms).toBe("number");
+  });
+
+  it("reports who a creep attacks and what is about to hit it", () => {
+    at(1);
+    think();
+    const c = batch(1).bots[0].obs.ac[0];
+    expect(c).toMatchObject({ dmg: 21, ap: 0.47, spa: 1, la: 0.25, act: 1503, cyc: 0.3 });
+    expect(c.tgt).not.toBe(c.id);
+    expect(c.inc).toEqual([{ d: 500, by: c.tgt }]); // spells and unknown shooters are left out
+  });
+
+  it("reads a unit once per slot, however many teammates see it", () => {
+    run(L, `__newbot(2, "npc_dota_hero_skeleton_king")`);
+    at(1.0);
+    think(0);
+    think(2);
+    expect(run(L, "return tostring(__cycle_reads)")).toBe("1");
+    respond(1, 200, "0 b:0 noop");
+    at(1.06);
+    think(0);
+    think(2);
+    expect(run(L, "return tostring(__cycle_reads)")).toBe("2");
+    const [a, b] = batch(2).bots;
+    expect(a.obs.ac).toEqual(b.obs.ac);
   });
 
   it("batches the whole team into one request per slot", () => {

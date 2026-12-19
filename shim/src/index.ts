@@ -75,7 +75,7 @@ function thinkBody(bot: Unit, pid: number, st: BotState, now: number): void {
     team.slotFirstSeenAt = now;
   }
   if (st.snapshotSlot !== slot) {
-    st.snapshot = buildSnapshot(bot, st);
+    st.snapshot = buildSnapshot(bot, st, slot);
     st.snapshotSlot = slot;
     st.lastSnapMs = (RealTime() - now) * 1000;
   }
@@ -123,10 +123,10 @@ function allFresh(slot: number, now: number): boolean {
   return true;
 }
 
-function buildSnapshot(bot: Unit, st: BotState): JsonValue {
+function buildSnapshot(bot: Unit, st: BotState, slot: number): JsonValue {
   const loc = bot.GetLocation();
   const snap: JsonValue = {
-    obs: observe(bot),
+    obs: observe(bot, slot),
     think_ms_max: round2(st.thinkMsMax),
     think_ms_avg: round2(st.thinkCount > 0 ? st.thinkMsSum / st.thinkCount : 0),
     snap_ms: round2(st.lastSnapMs),

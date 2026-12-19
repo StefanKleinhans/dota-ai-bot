@@ -1,12 +1,14 @@
-"""Basic laning: follow the creep wave, last-hit, back off when hurt or near a tower.
+"""Laning: follow the creep wave, last-hit, and react to enemy heroes and towers.
 
 Each tick a bot does the first of these that applies:
   1. dead: forget everything (it starts fresh after respawning)
   2. hurt: walk home and stay there until healed
   3. too close to an enemy tower: step out of its range
   4. attack in progress: let it finish (a new order would cancel the wind-up)
-  5. a creep will be killable when our hit lands: attack it
-  6. otherwise stand behind our own creeps, or wait at our tower if there are none
+  5. an enemy hero is hitting us and we'd lose the fight: back off along the lane
+  6. a creep will be killable when our hit lands: attack it
+  7. an enemy hero is in reach and we'd win the trade: hit them
+  8. otherwise stand behind our own creeps, or wait at our tower if there are none
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import math
 from collections import deque
 from dataclasses import dataclass, field
 
+from .combat import MELEE_RANGE, damage_factor, fight_odds, health_at, hits_on
 from .commands import MAP_LIMIT, Command
 from .observation import UnitObs
 from .telemetry import Tick
@@ -56,7 +59,6 @@ RETREAT_HP = 0.35
 RETURN_HP = 0.80
 TOWER_DANGER = 900.0  # tower range is 700, plus hull sizes and a margin
 MAX_CHASE = 250.0  # how far beyond attack range we'll walk for a last hit
-MELEE_RANGE = 200.0  # heroes at or below this have no projectile
 HULL = 50.0  # attack range is measured between hulls, positions between centres
 
 LATENCY_S = 0.12  # order decided -> executed in game: half a tick, RTT, next Think
@@ -69,6 +71,15 @@ DPS_WINDOW_S = 1.0
 EXPECTED_DAMAGE_SHARE = 0.8
 SOON_HITS = 3.0  # walk into reach of a creep once it has this many of our hits left
 MOVE_EPSILON = 60.0
+HIT_MARGIN_S = 0.08  # a creep's hit only counts if it lands at least this long before ours
+
+FIGHT_RADIUS = 1100.0  # heroes this close take part in a fight
+BACK_OFF_ODDS = 0.9  # fight odds (see combat.fight_odds) below which we give way when hit
+HURT_BACK_OFF_ODDS = 1.5  # the same, when below half health
+TRADE_ODDS = 1.1  # needed to start hitting an enemy hero
+BACK_OFF_S = 2.0
+BACK_OFF_DISTANCE = 600.0
+KILL_HITS = 3.0  # chase an enemy hero with this many of our hits left
 STUCK_S = 1.5  # repeat a move order if the bot hasn't moved for this long
 
 
@@ -136,15 +147,6 @@ LANE_PATHS: dict[tuple[int, str], LanePath] = {
 }
 
 
-def damage_factor(creep: UnitObs) -> float:
-    """Share of a hero's attack damage a lane creep actually takes."""
-    if "siege" in creep.name:
-        return 0.5  # fortified armor
-    if "melee" in creep.name or "flagbearer" in creep.name:
-        return 0.89  # 2 armor
-    return 1.0
-
-
 @dataclass
 class _Bot:
     retreating: bool = False
@@ -157,6 +159,8 @@ class _Bot:
     ready_at: float = -1e9  # next attack available
     ready_before: float = -1e9  # what ready_at was before the current attack
     attacks: int = 0
+    back_off_until: float = -1e9
+    creeps_on_us_until: float = -1e9
 
 
 @dataclass
@@ -212,7 +216,7 @@ class LaningPolicy:
                 return self._move(bot, tick, toward(pos(tower), me, TOWER_DANGER + 150))
 
         if bot.target is not None:
-            alive = any(c.id == bot.target for c in self._enemies(tick))
+            alive = any(u.id == bot.target for u in (*self._enemies(tick), *self._heroes(tick)))
             if alive and now < bot.busy_until:
                 return None
             if not alive and now < bot.launch_at:
@@ -220,7 +224,57 @@ class LaningPolicy:
             bot.target = None
             bot.move_target = None  # the attack replaced the move order, so order it again
 
-        return self._last_hit(tick, bot) or self._move(bot, tick, self._stand(tick))
+        if tick.obs.me.hit_by_creep:
+            bot.creeps_on_us_until = now + BACK_OFF_S
+        if tick.obs.me.hit_by_hero and self._odds(tick) < (HURT_BACK_OFF_ODDS if hp < 0.5 else BACK_OFF_ODDS):
+            bot.back_off_until = now + BACK_OFF_S
+        if now < bot.back_off_until:
+            return self._move(bot, tick, self._back_off(tick))
+
+        return self._last_hit(tick, bot) or self._trade(tick, bot, hp) or self._move(bot, tick, self._stand(tick, bot))
+
+    # --- enemy heroes -----------------------------------------------------------------
+
+    @staticmethod
+    def _heroes(tick: Tick) -> list[UnitObs]:
+        return [h for h in tick.obs.enemy_heroes if h.hp > 0]
+
+    def _odds(self, tick: Tick) -> float:
+        me = pos(tick)
+        allies = [a for a in tick.obs.ally_heroes if a.hp > 0 and dist(pos(a), me) < FIGHT_RADIUS]
+        enemies = [e for e in self._heroes(tick) if dist(pos(e), me) < FIGHT_RADIUS]
+        return fight_odds(tick.hp, tick.obs.me, allies, enemies)
+
+    @staticmethod
+    def _back_off(tick: Tick) -> Point:
+        """Down the lane, but no further than just behind our own tower."""
+        lane = lane_of(tick.pid)
+        path = LANE_PATHS[(tick.team, lane)]
+        here, post = path.progress(pos(tick)), path.progress(POST[(tick.team, lane)])
+        return path.at(max(here - BACK_OFF_DISTANCE, min(here, post - 300)))
+
+    def _trade(self, tick: Tick, bot: _Bot, hp: float) -> Command | None:
+        now, me, stats = tick.dota_time, pos(tick), tick.obs.me
+        if hp < 0.5 or bot.ready_at - now > LATENCY_S:
+            return None
+        creeps = self._enemies(tick)
+        # Last hits come first: keep the attack ready if a creep is about to need it.
+        if any(c.hp <= 2 * stats.attack_damage and dist(me, pos(c)) < 900 for c in creeps):
+            return None
+        odds = self._odds(tick)
+        if odds < TRADE_ODDS:
+            return None
+        # Hitting a hero makes nearby enemy creeps turn on us.
+        crowded = sum(dist(me, pos(c)) < 500 for c in creeps) > 2
+        for hero in sorted(self._heroes(tick), key=lambda h: h.hp):
+            gap = max(0.0, dist(me, pos(hero)) - stats.attack_range - HULL)
+            killable = hero.hp <= KILL_HITS * stats.attack_damage
+            if gap > (MAX_CHASE if killable else 50.0) or (crowded and not killable):
+                continue
+            if self._tower_covers(tick, toward(me, pos(hero), gap)):
+                continue
+            return self._swing(tick, bot, hero, gap / max(stats.move_speed, 100.0))
+        return None
 
     # --- last-hitting -----------------------------------------------------------------
 
@@ -240,30 +294,44 @@ class LaningPolicy:
             lead = max(LATENCY_S + TURN_S + walk, bot.ready_at - now) + stats.attack_point
             if stats.attack_range > MELEE_RANGE and stats.projectile_speed > 0:
                 lead += min(dist(me, pos(c)), stats.attack_range) / stats.projectile_speed
-            track = self._creeps.get((tick.team, c.id))
-            incoming = (track.dps() if track else 0.0) * lead
-            predicted = c.hp - incoming
-            if c.hp - incoming * EXPECTED_DAMAGE_SHARE <= stats.attack_damage * MIN_DAMAGE * damage_factor(c):
-                if best is None or predicted < best[0]:
+            hits = hits_on(c, tick.obs)
+            if hits is not None:
+                # Elapsed time is measured from now, and these hits need no order from us.
+                cautious = health_at(c, hits, lead - HIT_MARGIN_S)
+                predicted = health_at(c, hits, lead)
+            else:
+                track = self._creeps.get((tick.team, c.id))
+                incoming = (track.dps() if track else 0.0) * lead
+                cautious = c.hp - incoming * EXPECTED_DAMAGE_SHARE
+                predicted = c.hp - incoming
+            if cautious <= stats.attack_damage * MIN_DAMAGE * damage_factor(c):
+                # Creeps we can still save for ourselves first, then the most urgent one.
+                if best is None or (predicted <= 0, predicted) < (best[0] <= 0, best[0]):
                     best = (predicted, c, walk)
         # Wait out the rest of the cooldown first, unless it ends before the order lands.
         if best is None or bot.ready_at - now > LATENCY_S:
             return None
 
         _, creep, walk = best
-        swing_at = max(now + LATENCY_S + TURN_S + walk, bot.ready_at)
-        bot.target = creep.id
+        flight = 0.0
+        if stats.attack_range > MELEE_RANGE and stats.projectile_speed > 0:
+            flight = min(dist(me, pos(creep)), stats.attack_range) / stats.projectile_speed
+        order = self._swing(tick, bot, creep, walk)
+        # Once our hit has landed, the lane partner may finish the creep.
+        self._claims[(tick.team, creep.id)] = (tick.pid, bot.busy_until + flight)
+        return order
+
+    @staticmethod
+    def _swing(tick: Tick, bot: _Bot, target: UnitObs, walk: float) -> Command:
+        stats = tick.obs.me
+        swing_at = max(tick.dota_time + LATENCY_S + TURN_S + walk, bot.ready_at)
+        bot.target = target.id
         bot.launch_at = swing_at + stats.attack_point
         bot.busy_until = bot.launch_at + 0.1
         bot.ready_before = bot.ready_at
         bot.ready_at = swing_at + stats.attack_interval
         bot.attacks += 1
-        flight = 0.0
-        if stats.attack_range > MELEE_RANGE and stats.projectile_speed > 0:
-            flight = min(dist(me, pos(creep)), stats.attack_range) / stats.projectile_speed
-        # Once our hit has landed, the lane partner may finish the creep.
-        self._claims[(tick.team, creep.id)] = (tick.pid, bot.busy_until + flight)
-        return Command.attack(creep.id)
+        return Command.attack(target.id)
 
     def _track(self, tick: Tick) -> None:
         now = tick.dota_time
@@ -280,11 +348,13 @@ class LaningPolicy:
         # A creep that just died is still reported for a moment, with no health.
         return [c for c in tick.obs.enemy_creeps if c.hp > 0]
 
-    def _stand(self, tick: Tick) -> Point:
+    def _stand(self, tick: Tick, bot: _Bot) -> Point:
         lane, stats = lane_of(tick.pid), tick.obs.me
         home, post, path = FOUNTAIN[tick.team], POST[(tick.team, lane)], LANE_PATHS[(tick.team, lane)]
         ranged = stats.attack_range > MELEE_RANGE
         back = max(250.0, stats.attack_range * 0.85) if ranged else 220.0
+        if ranged and tick.dota_time < bot.creeps_on_us_until:
+            back += 200  # let the creeps that are hitting us lose interest
 
         # All lanes meet in the base, so creeps near the fountain don't count as ours.
         ours = [c for c in tick.obs.ally_creeps if lane_at(pos(c)) == lane and dist(pos(c), home) > 5000]
