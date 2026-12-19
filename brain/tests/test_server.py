@@ -3,6 +3,7 @@ import json
 import pytest
 
 from brain.commands import CommandBook
+from brain.laning import LaningPolicy
 from brain.policy import PatrolPolicy
 from brain.server import BrainState, create_app
 
@@ -99,3 +100,11 @@ async def test_team_tick_tolerates_empty_lua_table(client):
 async def test_team_tick_rejects_bad_input(client, body):
     status, _ = await post_team(client, body)
     assert status == 400
+
+
+async def test_laning_policy_attacks_through_team_tick(aiohttp_client):
+    client = await aiohttp_client(create_app(BrainState(book=CommandBook(boot_id="l"), policy=LaningPolicy())))
+    creep = {"id": 42, "n": "npc_dota_creep_badguys_melee", "x": -500, "y": -500, "hp": 20, "hpm": 550}
+    bot = {**TICK, "x": -800, "y": -800, "hp": 600, "hp_max": 600, "dota_time": 60,
+           "obs": {"self": {"range": 550, "dmg": 50, "ms": 300}, "ec": [creep]}}
+    assert await post_team(client, {"team": 2, "bots": [bot]}) == (200, "0 l:1 attack 42")

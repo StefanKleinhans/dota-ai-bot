@@ -44,6 +44,10 @@ local function mkunit(name, pid, x, y, hp, hpm)
   return u
 end
 
+-- one lasting handle, unlike the heroes below which get a new one per query
+__creep = mkunit("npc_dota_creep_goodguys_melee", -1, -6000, -5000, 550, 550)
+function __creep:IsAlive() return not __creep_dead end
+
 function __newbot(pid, name)
   local bot = { pid = pid, name = name, loc = { x = -7000, y = -6500, z = 128 }, hp = 600, maxhp = 600, alive = true }
   function bot:GetLocation() return Vector(self.loc.x, self.loc.y, self.loc.z) end
@@ -61,6 +65,11 @@ function __newbot(pid, name)
   function bot:GetAttackDamage() return 61 end
   function bot:GetCurrentMovementSpeed() return 290 end
   function bot:Action_MoveToLocation(v) __orders[#__orders + 1] = string.format("%d move %.1f %.1f", self.pid, v.x, v.y) end
+  function bot:GetAttackPoint() return 0.17 end
+  function bot:GetAttackProjectileSpeed() return 3000 end
+  function bot:GetSecondsPerAttack() error("not in this API version") end
+  function bot:GetLastHits() return 4 end
+  function bot:Action_AttackUnit(u, once) __orders[#__orders + 1] = self.pid .. " attack " .. u:GetUnitName() .. " " .. tostring(once) end
   function bot:Action_ClearActions(stop) __orders[#__orders + 1] = self.pid .. " clear" end
   -- allies include the bot itself, as the engine does
   function bot:GetNearbyHeroes(r, enemies, mode)
@@ -74,7 +83,7 @@ function __newbot(pid, name)
   end
   function bot:GetNearbyLaneCreeps(r, enemies)
     if enemies then return nil end -- the engine may return nil
-    return { mkunit("npc_dota_creep_goodguys_melee", -1, -6000, -5000, 550, 550) }
+    return { __creep }
   end
   function bot:GetNearbyTowers(r, enemies) return {} end
   __bots[pid] = bot
@@ -194,11 +203,11 @@ describe("compiled shim in a Lua VM", () => {
     at(1);
     think();
     const tick = batch(1).bots[0];
-    expect(tick.obs.self).toEqual({ lvl: 3, gold: 812, range: 550, dmg: 61, ms: 290 });
-    expect(tick.obs.eh).toEqual([{ n: "npc_dota_hero_viper", pid: 5, x: -5001, y: -4801, hp: 500, hpm: 620 }]);
+    expect(tick.obs.self).toEqual({ lvl: 3, gold: 812, range: 550, dmg: 61, ms: 290, ap: 0.17, ps: 3000, lh: 4 }); // failing spa is left out
+    expect(tick.obs.eh).toEqual([{ id: expect.any(Number), n: "npc_dota_hero_viper", pid: 5, x: -5001, y: -4801, hp: 500, hpm: 620 }]);
     // the bot itself is filtered out of the ally list
-    expect(tick.obs.ah).toEqual([{ n: "npc_dota_hero_lion", pid: 1, x: -6900, y: -6400, hp: 480, hpm: 560 }]);
-    expect(tick.obs.ac).toEqual([{ n: "npc_dota_creep_goodguys_melee", x: -6000, y: -5000, hp: 550, hpm: 550 }]);
+    expect(tick.obs.ah).toEqual([{ id: expect.any(Number), n: "npc_dota_hero_lion", pid: 1, x: -6900, y: -6400, hp: 480, hpm: 560 }]);
+    expect(tick.obs.ac).toEqual([{ id: expect.any(Number), n: "npc_dota_creep_goodguys_melee", x: -6000, y: -5000, hp: 550, hpm: 550 }]);
     expect(tick.obs.ec).toEqual([]); // nil from the engine becomes an empty list
     expect(tick.obs.et).toEqual([]);
     expect(typeof tick.think_ms_max).toBe("number");
@@ -301,6 +310,51 @@ describe("compiled shim in a Lua VM", () => {
     at(1.0);
     think();
     expect(batch(1).bots[0].obs.eh.map((u: { pid: number }) => u.pid)).toEqual([5]);
+  });
+
+  it("attacks a unit by id, and ignores dead, removed and unknown ones", () => {
+    at(1.0);
+    think();
+    const id = batch(1).bots[0].obs.ac[0].id;
+    respond(1, 200, `0 b:1 attack ${id}`);
+    think();
+    const hit = "0 attack npc_dota_creep_goodguys_melee true";
+    expect(orders()).toEqual([hit]);
+
+    run(L, "__creep_dead = true");
+    at(1.06);
+    think();
+    respond(2, 200, `0 b:2 attack ${id}`);
+    think();
+    run(L, 'function __creep:IsAlive() error("null handle") end');
+    at(1.2);
+    think();
+    respond(3, 200, `0 b:3 attack ${id}`);
+    think();
+    at(1.36);
+    think();
+    respond(4, 200, "0 b:4 attack 99999");
+    think();
+    expect(orders()).toEqual([hit]);
+    expect(log().filter((l) => l.includes("error"))).toEqual([]);
+  });
+
+  it("keeps a unit's id stable for a lasting handle, and forgets unseen units", () => {
+    const seen: number[] = [];
+    for (let i = 0; i < 40; i++) {
+      at(1.01 + i * 0.16); // 6.4 s: several rotations
+      think();
+      seen.push(batch(i + 1).bots[0].obs.ac[0].id);
+      respond(i + 1, 200, `0 b:0 noop`);
+    }
+    expect(new Set(seen).size).toBe(1);
+    const firstHero = batch(1).bots[0].obs.eh[0].id; // that handle was only seen once
+    expect(batch(40).bots[0].obs.eh[0].id).not.toBe(firstHero);
+    at(7.5);
+    think();
+    respond(41, 200, `0 b:1 attack ${firstHero}`);
+    think();
+    expect(orders()).toEqual([]);
   });
 
   it("ignores bad replies", () => {

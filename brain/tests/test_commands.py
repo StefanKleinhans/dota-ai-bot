@@ -12,7 +12,7 @@ FIXTURES = json.loads(
 
 @pytest.mark.parametrize("f", FIXTURES["valid"], ids=lambda f: f["body"])
 def test_encode_matches_shared_fixtures(f):
-    cmd = Command.move(f["x"], f["y"]) if f["kind"] == "move" else Command(Kind(f["kind"]))
+    cmd = Command.from_json(f)
     assert cmd.encode(f["token"]) == f["body"]
 
 
@@ -59,3 +59,12 @@ def test_team_reply_matches_shared_fixtures(f):
         cmd = Command.move(c["x"], c["y"]) if c["kind"] == "move" else Command(Kind(c["kind"]))
         lines.append(f"{c['pid']} {cmd.encode(c['token'])}")
     assert "\n".join(lines) == f["body"]
+
+
+def test_attack_needs_exactly_a_target():
+    assert Command.from_json({"kind": "attack", "target": 7}) == Command.attack(7)
+    for bad in ({"kind": "attack"}, {"kind": "attack", "target": "7"}, {"kind": "attack", "target": True}):
+        with pytest.raises(ValueError):
+            Command.from_json(bad)
+    with pytest.raises(ValueError):
+        Command(Kind.STOP, target=7)

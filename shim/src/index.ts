@@ -22,6 +22,7 @@ import { observe } from "./observe";
 import { parseTeamReply } from "./protocol";
 import { sendSlot, teamPhase } from "./schedule";
 import { type BotState, getState, registerMember, team } from "./state";
+import { rotateUnits, unitById } from "./units";
 
 let httpMissingLogged = false;
 let lastErrorLogAt = -1000;
@@ -67,6 +68,7 @@ function thinkBody(bot: Unit, pid: number, st: BotState, now: number): void {
     team.errCount += 1;
   }
 
+  rotateUnits(now);
   const slot = sendSlot(now, teamPhase(GetTeam(), TEAM_DIRE), SEND_INTERVAL_S);
   if (team.currentSlot !== slot) {
     team.currentSlot = slot;
@@ -218,6 +220,18 @@ function execute(bot: Unit, st: BotState): void {
     bot.Action_MoveToLocation(Vector(cmd.x, cmd.y, 0));
   } else if (cmd.kind === "stop") {
     bot.Action_ClearActions(true);
+  } else if (cmd.kind === "attack") {
+    attack(bot, cmd.target);
+  }
+}
+
+function attack(bot: Unit, target: number): void {
+  const u = unitById(target);
+  if (u === undefined) return;
+  try {
+    if (u.IsAlive()) bot.Action_AttackUnit(u, true);
+  } catch {
+    // The unit was removed from the game; the brain picks a new target next tick.
   }
 }
 

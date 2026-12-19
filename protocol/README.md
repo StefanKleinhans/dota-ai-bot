@@ -42,12 +42,12 @@ Each bot snapshot:
 
 | key | content |
 |---|---|
-| `self` | `{lvl, gold, range, dmg, ms}`: level, gold, attack range, attack damage, move speed |
+| `self` | `{lvl, gold, range, dmg, ms}`: level, gold, attack range, attack damage, move speed. Optional: `{ap, ps, spa, lh}`: attack point (s), projectile speed, seconds per attack, last hits |
 | `eh` / `ah` | enemy / allied heroes within 1600 (allies exclude the bot itself) |
 | `ec` / `ac` | enemy / allied lane creeps within 1600 |
 | `et` / `at` | enemy / allied towers within 1600 |
 
-Each unit is `{n, x, y, hp, hpm}`, and heroes also carry `pid`. An empty list (including
+Each unit is `{id, n, x, y, hp, hpm}` (`id` is handed out by the shim, per team), and heroes also carry `pid`. An empty list (including
 `bots`) may arrive as `[]` or `{}`, because empty Lua tables are ambiguous.
 
 ## Response (brain → shim)
@@ -59,6 +59,7 @@ Each unit is `{n, x, y, hp, hpm}`, and heroes also carry `pid`. An empty list (i
 | `noop` | – | do nothing |
 | `stop` | – | `Action_ClearActions(true)` |
 | `move` | `<x> <y>` | `Action_MoveToLocation(Vector(x, y, 0))` |
+| `attack` | `<unit id>` | `Action_AttackUnit(unit, true)`: one attack; ignored if the unit is gone |
 
 `token` is opaque (`<bootId>:<seq>`). A bot only executes a command when its token
 differs from the last one it executed. The brain repeats each bot's current command

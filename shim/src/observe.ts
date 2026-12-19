@@ -2,6 +2,7 @@
 // The world-state socket isn't available on the normal client (Phase 0 finding),
 // so observations come from the bot API. Field names are short to keep ticks small.
 import type { JsonValue } from "./json";
+import { unitId } from "./units";
 
 /** Engine maximum for GetNearby* queries. */
 export const OBSERVE_RADIUS = 1600;
@@ -9,6 +10,7 @@ export const OBSERVE_RADIUS = 1600;
 function unitObs(u: Unit, isHero: boolean): JsonValue {
   const loc = u.GetLocation();
   return {
+    id: unitId(u),
     n: u.GetUnitName(),
     pid: isHero ? u.GetPlayerID() : undefined,
     x: Math.floor(loc.x),
@@ -30,6 +32,15 @@ function list(units: Unit[] | undefined, isHero: boolean, excludePid?: number): 
   return out;
 }
 
+/** For API calls not yet confirmed in game: a failure drops one field, not the whole tick. */
+function optional(read: () => number): number | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
 export function observe(bot: Unit): JsonValue {
   const pid = bot.GetPlayerID();
   return {
@@ -39,6 +50,10 @@ export function observe(bot: Unit): JsonValue {
       range: bot.GetAttackRange(),
       dmg: bot.GetAttackDamage(),
       ms: bot.GetCurrentMovementSpeed(),
+      ap: optional(() => bot.GetAttackPoint()),
+      ps: optional(() => bot.GetAttackProjectileSpeed()),
+      spa: optional(() => bot.GetSecondsPerAttack()),
+      lh: optional(() => bot.GetLastHits()),
     },
     eh: list(bot.GetNearbyHeroes(OBSERVE_RADIUS, true, BOT_MODE_NONE), true),
     ah: list(bot.GetNearbyHeroes(OBSERVE_RADIUS, false, BOT_MODE_NONE), true, pid),

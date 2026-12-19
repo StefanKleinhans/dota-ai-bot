@@ -1,4 +1,4 @@
-"""Run the brain:  python -m brain [--policy operator|patrol] [--no-worldstate]"""
+"""Run the brain:  python -m brain [--policy operator|patrol|laning] [--no-worldstate]"""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .commands import CommandBook
+from .laning import LaningPolicy
 from .policy import OperatorPolicy, PatrolPolicy, Policy
 from .server import BrainState, create_app
 from .telemetry import Telemetry
@@ -19,6 +20,8 @@ from .worldstate import WorldStateClient, load_decoder
 log = logging.getLogger("brain")
 
 TEAM_RADIANT, TEAM_DIRE = 2, 3
+
+POLICIES: dict[str, type[Policy]] = {"operator": OperatorPolicy, "patrol": PatrolPolicy, "laning": LaningPolicy}
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -29,7 +32,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="append",
         help="address to bind (repeatable). Default: 127.0.0.1 and ::1, in case Dota resolves localhost to IPv6",
     )
-    p.add_argument("--policy", choices=["operator", "patrol"], default="operator")
+    p.add_argument("--policy", choices=sorted(POLICIES), default="operator")
     p.add_argument("--no-worldstate", action="store_true", help="don't connect to the world-state sockets")
     p.add_argument("--ws-radiant", type=int, default=12120)
     p.add_argument("--ws-dire", type=int, default=12121)
@@ -39,7 +42,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 async def run(args: argparse.Namespace) -> None:
-    policy: Policy = PatrolPolicy() if args.policy == "patrol" else OperatorPolicy()
+    policy: Policy = POLICIES[args.policy]()
     clients: list[WorldStateClient] = []
     if not args.no_worldstate:
         decoder = load_decoder()

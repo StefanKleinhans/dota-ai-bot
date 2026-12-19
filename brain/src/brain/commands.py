@@ -18,6 +18,7 @@ class Kind(StrEnum):
     NOOP = "noop"
     STOP = "stop"
     MOVE = "move"
+    ATTACK = "attack"
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +26,7 @@ class Command:
     kind: Kind
     x: float | None = None
     y: float | None = None
+    target: int | None = None  # unit id handed out by the shim
 
     def __post_init__(self) -> None:
         if self.kind is Kind.MOVE:
@@ -33,6 +35,8 @@ class Command:
                     raise ValueError(f"move needs finite x/y within +/-{MAP_LIMIT}, got {self.x}, {self.y}")
         elif self.x is not None or self.y is not None:
             raise ValueError(f"{self.kind} takes no coordinates")
+        if (self.kind is Kind.ATTACK) != (self.target is not None):
+            raise ValueError("attack needs a target, and only attack takes one")
 
     @classmethod
     def noop(cls) -> Command:
@@ -47,6 +51,10 @@ class Command:
         return cls(Kind.MOVE, float(x), float(y))
 
     @classmethod
+    def attack(cls, target: int) -> Command:
+        return cls(Kind.ATTACK, target=target)
+
+    @classmethod
     def from_json(cls, data: dict[str, Any]) -> Command:
         try:
             kind = Kind(data.get("kind"))
@@ -57,11 +65,18 @@ class Command:
                 return cls.move(float(data["x"]), float(data["y"]))
             except (KeyError, TypeError) as e:
                 raise ValueError("move needs numeric x and y") from e
+        if kind is Kind.ATTACK:
+            target = data.get("target")
+            if isinstance(target, bool) or not isinstance(target, int):
+                raise ValueError("attack needs an integer target")
+            return cls.attack(target)
         return cls(kind)
 
     def encode(self, token: str) -> str:
         if self.kind is Kind.MOVE:
             return f"{token} move {self.x:.1f} {self.y:.1f}"
+        if self.kind is Kind.ATTACK:
+            return f"{token} attack {self.target}"
         return f"{token} {self.kind.value}"
 
 

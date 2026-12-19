@@ -3,7 +3,8 @@
 export type Command =
   | { token: string; kind: "noop" }
   | { token: string; kind: "stop" }
-  | { token: string; kind: "move"; x: number; y: number };
+  | { token: string; kind: "move"; x: number; y: number }
+  | { token: string; kind: "attack"; target: number };
 
 /** One command line without a pid: `<token> <kind> [args]`. */
 export function parseCommand(body: string | undefined): Command | undefined {
@@ -26,6 +27,12 @@ export function parseCommand(body: string | undefined): Command | undefined {
     const y = Number(parts[3]);
     if (!isFiniteNumber(x) || !isFiniteNumber(y)) return undefined;
     return { token, kind: "move", x, y };
+  }
+  if (kind === "attack") {
+    if (parts.length !== 3) return undefined;
+    const target = Number(parts[2]);
+    if (!isFiniteNumber(target) || Math.floor(target) !== target) return undefined;
+    return { token, kind: "attack", target };
   }
   return undefined;
 }

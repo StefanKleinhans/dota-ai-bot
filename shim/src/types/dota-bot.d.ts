@@ -27,12 +27,17 @@ declare interface Unit {
   GetAttackRange(): number;
   GetAttackDamage(): number;
   GetCurrentMovementSpeed(): number;
+  GetAttackPoint(): number;
+  GetAttackProjectileSpeed(): number;
+  GetSecondsPerAttack(): number;
+  GetLastHits(): number;
   /** Radius is capped at 1600 by the engine. May return nil. */
   GetNearbyHeroes(radius: number, enemies: boolean, mode: number): Unit[] | undefined;
   GetNearbyLaneCreeps(radius: number, enemies: boolean): Unit[] | undefined;
   GetNearbyTowers(radius: number, enemies: boolean): Unit[] | undefined;
   Action_MoveToLocation(location: Vector): void;
   Action_ClearActions(stop: boolean): void;
+  Action_AttackUnit(target: Unit, once: boolean): void;
 }
 
 declare const BOT_MODE_NONE: number;

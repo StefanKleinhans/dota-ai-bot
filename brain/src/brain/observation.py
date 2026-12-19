@@ -14,6 +14,7 @@ class UnitObs:
     hp: float
     hp_max: float
     pid: int | None = None
+    id: int = 0  # handed out by the shim, unique per team
 
     @property
     def hp_frac(self) -> float:
@@ -32,6 +33,7 @@ class UnitObs:
                 hp=float(d.get("hp", 0)),
                 hp_max=float(d.get("hpm", 0)),
                 pid=int(pid) if pid is not None else None,
+                id=int(d.get("id", 0)),
             )
         except KeyError as e:
             raise ValueError(f"unit missing field {e}") from None
@@ -46,6 +48,11 @@ class SelfObs:
     attack_range: float = 0.0
     attack_damage: float = 0.0
     move_speed: float = 0.0
+    # Not confirmed in every API version, so the shim may leave these out.
+    attack_point: float = 0.4
+    projectile_speed: float = 900.0
+    attack_interval: float = 1.6
+    last_hits: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +87,10 @@ class Observation:
                 attack_range=float(s.get("range", 0)),
                 attack_damage=float(s.get("dmg", 0)),
                 move_speed=float(s.get("ms", 0)),
+                attack_point=float(s.get("ap", 0.4)),
+                projectile_speed=float(s.get("ps", 900)),
+                attack_interval=float(s.get("spa", 1.6)),
+                last_hits=int(s["lh"]) if s.get("lh") is not None else None,
             ),
             enemy_heroes=units("eh"),
             ally_heroes=units("ah"),

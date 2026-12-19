@@ -158,6 +158,7 @@ class Telemetry:
                     "fallback": tick.fallback,
                     "level": tick.obs.me.level,
                     "gold": tick.obs.me.gold,
+                    "last_hits": tick.obs.me.last_hits,
                     "sees": tick.obs.counts(),
                 },
             }
