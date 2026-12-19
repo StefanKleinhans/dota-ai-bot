@@ -26,6 +26,7 @@ AT_FOUNTAIN = 1200
 EARLY_DONE = 2  # with this many core items finished, early items are no longer needed
 SMALL_DONE = 4
 SMALL_ITEM = 1000
+TP = "item_tpscroll"
 SHARD = "item_aghanims_shard"
 ALREADY_OWNED = "purchase failed: 114"  # the answer to buying a second shard (seen live)
 
@@ -191,6 +192,9 @@ class EconomyManager:
         return [i for i in build.core if finished < SMALL_DONE or cost(i) >= SMALL_ITEM]
 
     def _shop(self, tick: Tick, bot: _Bot, eco: Economy, build: Build) -> str | None:
+        everything = [*eco.items.values(), *eco.courier_items]
+        if TP not in everything and TP not in bot.blocked and tick.dota_time > 120 and tick.obs.me.gold >= cost(TP):
+            return f"buy {TP}"
         # Skip a goal whose parts can't be bought right now (out of stock, for example).
         goals = [g for g in self._goals(eco, build) if g not in bot.blocked]
         todo = shopping_list(goals, eco.owned())

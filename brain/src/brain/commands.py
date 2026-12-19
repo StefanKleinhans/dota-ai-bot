@@ -19,6 +19,7 @@ class Kind(StrEnum):
     STOP = "stop"
     MOVE = "move"
     ATTACK = "attack"
+    CAST = "cast"
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,8 +28,22 @@ class Command:
     x: float | None = None
     y: float | None = None
     target: int | None = None  # unit id handed out by the shim
+    name: str | None = None  # ability or item to cast; aimed at target, at x/y, or at nothing
 
     def __post_init__(self) -> None:
+        if self.kind is Kind.CAST:
+            if not self.name or any(c.isspace() for c in self.name):
+                raise ValueError(f"cast needs an ability name, got {self.name!r}")
+            if self.target is not None and self.x is not None:
+                raise ValueError("cast takes a target or a point, not both")
+            if (self.x is None) != (self.y is None):
+                raise ValueError("a cast point needs x and y")
+            for v in (self.x, self.y):
+                if v is not None and (not math.isfinite(v) or abs(v) > MAP_LIMIT):
+                    raise ValueError(f"cast point must be within +/-{MAP_LIMIT}, got {self.x}, {self.y}")
+            return
+        if self.name is not None:
+            raise ValueError(f"{self.kind} takes no ability name")
         if self.kind is Kind.MOVE:
             for v in (self.x, self.y):
                 if v is None or not math.isfinite(v) or abs(v) > MAP_LIMIT:
@@ -55,6 +70,10 @@ class Command:
         return cls(Kind.ATTACK, target=target)
 
     @classmethod
+    def cast(cls, name: str, target: int | None = None, x: float | None = None, y: float | None = None) -> Command:
+        return cls(Kind.CAST, x=x, y=y, target=target, name=name)
+
+    @classmethod
     def from_json(cls, data: dict[str, Any]) -> Command:
         try:
             kind = Kind(data.get("kind"))
@@ -70,6 +89,14 @@ class Command:
             if isinstance(target, bool) or not isinstance(target, int):
                 raise ValueError("attack needs an integer target")
             return cls.attack(target)
+        if kind is Kind.CAST:
+            if not isinstance(data.get("name"), str):
+                raise ValueError("cast needs an ability name")
+            try:
+                point = {k: float(data[k]) for k in ("x", "y") if data.get(k) is not None}
+                return cls.cast(data["name"], data.get("target"), **point)
+            except TypeError as e:
+                raise ValueError("bad cast arguments") from e
         return cls(kind)
 
     def encode(self, token: str) -> str:
@@ -77,6 +104,12 @@ class Command:
             return f"{token} move {self.x:.1f} {self.y:.1f}"
         if self.kind is Kind.ATTACK:
             return f"{token} attack {self.target}"
+        if self.kind is Kind.CAST:
+            if self.target is not None:
+                return f"{token} cast {self.name} unit {self.target}"
+            if self.x is not None:
+                return f"{token} cast {self.name} point {self.x:.1f} {self.y:.1f}"
+            return f"{token} cast {self.name} none"
         return f"{token} {self.kind.value}"
 
 

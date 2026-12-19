@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseCommand, parseTeamReply } from "../src/protocol";
 
-type CmdFixture = { token: string; kind: string; x?: number; y?: number; target?: number };
+type CmdFixture = { token: string; kind: string; x?: number; y?: number; target?: number; name?: string; on?: string };
 type TeamFixture = { body: string; commands: (CmdFixture & { pid: number })[]; badLines: number };
 
 const fixtures = JSON.parse(
@@ -21,6 +21,7 @@ function expectedCommand(f: CmdFixture): Record<string, unknown> {
     out.y = f.y;
   }
   if (f.kind === "attack") out.target = f.target;
+  if (f.kind === "cast") return { ...f, body: undefined };
   return out;
 }
 

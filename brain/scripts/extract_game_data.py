@@ -133,6 +133,70 @@ def items(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _numbers(value: Any) -> list[float]:
+    """A per-level list like "90 110 130 150"; a single value applies to every level."""
+    if isinstance(value, dict):
+        value = value.get("value")
+    if not isinstance(value, str):
+        return []
+    try:
+        out = [float(v) for v in value.split()]
+    except ValueError:
+        return []
+    return out[:1] if len(set(out)) == 1 else out
+
+
+_NOT_DAMAGE = re.compile(r"bonus|tooltip|scepter|shard|talent|tick|reduction|dot|per_|pct|creep|burn|interval|increase|delay|building|min_|duration|spread")
+
+
+def ability(d: dict[str, Any]) -> dict[str, Any] | None:
+    """What the brain needs to decide when to cast it. None for passives."""
+    flags = [f.strip().removeprefix("DOTA_ABILITY_BEHAVIOR_") for f in d.get("AbilityBehavior", "").split("|") if f.strip()]
+    if not flags or "PASSIVE" in flags:
+        return None
+    values = d.get("AbilityValues") if isinstance(d.get("AbilityValues"), dict) else {}
+
+    def stat(key: str) -> list[float]:
+        return _numbers(d.get(key)) or _numbers(values.get(key))
+
+    def find(pattern: str, exclude: re.Pattern[str] | None = None) -> list[float]:
+        for k, v in values.items():
+            if re.search(pattern, k) and not (exclude and exclude.search(k)) and any(_numbers(v)):
+                return _numbers(v)
+        return []
+
+    nonzero = [n for n in (_numbers(values.get("damage")), stat("AbilityDamage")) if any(n)]
+    out = {
+        "flags": flags,
+        "team": d.get("AbilityUnitTargetTeam", "").removeprefix("DOTA_UNIT_TARGET_TEAM_").lower(),
+        "kind": [t.strip().removeprefix("DOTA_UNIT_TARGET_").lower() for t in d.get("AbilityUnitTargetType", "").split("|") if t.strip()],
+        "type": d.get("AbilityUnitDamageType", "").removeprefix("DAMAGE_TYPE_").lower(),
+        "range": stat("AbilityCastRange"),
+        "cast": stat("AbilityCastPoint"),
+        "mana": stat("AbilityManaCost"),
+        "channel": stat("AbilityChannelTime") or find(r"^channel_(duration|time)$"),
+        "damage": nonzero[0] if nonzero else find(r"damage$", _NOT_DAMAGE),
+        "stun": find(r"stun.*duration|stun_time|hex_duration", re.compile("scepter|shard|creep|tooltip")),
+        "radius": find(r"^radius$|_radius$", re.compile("scepter|shard|vision|tooltip|bounce")),
+        "speed": find(r"speed$", re.compile("move|attack|slow|bonus|change|vision")),
+        "heal": find(r"^heal|_heal_amount|total_heal", re.compile("interval|pct|percent|radius")),
+    }
+    return {k: v for k, v in out.items() if v}
+
+
+def abilities(scripts: dict[str, str]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for file, text in sorted(scripts.items()):
+        if not file.startswith("npc_dota_hero_"):
+            continue
+        for hero in _block(text).values():
+            definitions = hero.get("AbilityDefinitions") if isinstance(hero, dict) else None
+            for name, d in (definitions or {}).items():
+                if isinstance(d, dict) and not name.startswith("special_bonus") and (a := ability(d)):
+                    out[name] = a
+    return out
+
+
 def heroes(scripts: dict[str, str]) -> dict[str, dict[str, Any]]:
     base = _block(scripts["npc_heroes.txt"]).get("npc_dota_hero_base", {})
     builds, loadouts, roles = (_block(scripts[f]) for f in ("bot_builds.txt", "bot_loadouts.txt", "bot_roles.txt"))
@@ -175,15 +239,16 @@ def main() -> None:
         "game": {"version": info.get("ClientVersion"), "date": info.get("VersionDate")},
         "items": items(_block(scripts["items.txt"])),
         "heroes": heroes(scripts),
+        "abilities": abilities(scripts),
     }
     OUT.parent.mkdir(exist_ok=True)
     # One item or hero per line, so a patch shows up as a readable diff.
     sections = [f'"game": {json.dumps(data["game"])}']
-    for key in ("items", "heroes"):
+    for key in ("items", "heroes", "abilities"):
         rows = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in sorted(data[key].items()))
         sections.append(f'"{key}": {{\n{rows}\n}}')
     OUT.write_text("{\n" + ",\n".join(sections) + "\n}\n", encoding="utf8", newline="\n")
-    print(f"game {data['game']}: {len(data['items'])} items, {len(data['heroes'])} heroes "
+    print(f"game {data['game']}: {len(data['items'])} items, {len(data['heroes'])} heroes, {len(data['abilities'])} active abilities "
           f"({sum('core' in h for h in data['heroes'].values())} with a build) -> {OUT}")
 
 

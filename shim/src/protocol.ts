@@ -4,7 +4,10 @@ export type Command =
   | { token: string; kind: "noop" }
   | { token: string; kind: "stop" }
   | { token: string; kind: "move"; x: number; y: number }
-  | { token: string; kind: "attack"; target: number };
+  | { token: string; kind: "attack"; target: number }
+  | { token: string; kind: "cast"; name: string; on: "none" }
+  | { token: string; kind: "cast"; name: string; on: "unit"; target: number }
+  | { token: string; kind: "cast"; name: string; on: "point"; x: number; y: number };
 
 /** Actions that don't interrupt the hero: skill points, shopping, inventory, courier. */
 export type InstantCommand =
@@ -62,6 +65,22 @@ export function parseCommand(body: string | undefined): Command | undefined {
     const target = Number(parts[2]);
     if (!isFiniteNumber(target) || Math.floor(target) !== target) return undefined;
     return { token, kind: "attack", target };
+  }
+  if (kind === "cast" && parts.length >= 4) return parseCast(token, parts[2], parts[3], parts.slice(4));
+  return undefined;
+}
+
+function parseCast(token: string, name: string, on: string, args: string[]): Command | undefined {
+  const a = Number(args[0]);
+  if (on === "none") return args.length === 0 ? { token, kind: "cast", name, on } : undefined;
+  if (on === "unit") {
+    if (args.length !== 1 || !isFiniteNumber(a) || Math.floor(a) !== a) return undefined;
+    return { token, kind: "cast", name, on, target: a };
+  }
+  if (on === "point") {
+    const y = Number(args[1]);
+    if (args.length !== 2 || !isFiniteNumber(a) || !isFiniteNumber(y)) return undefined;
+    return { token, kind: "cast", name, on, x: a, y };
   }
   return undefined;
 }

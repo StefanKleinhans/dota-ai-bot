@@ -35,9 +35,18 @@ declare interface Unit {
   GetAttackTarget(): Unit | undefined;
   /** On the GameTime() clock. */
   GetLastAttackTime(): number;
-  GetAnimActivity(): number;
-  /** Progress through the current animation, 0 to 1. */
-  GetAnimCycle(): number;
+  IsStunned(): boolean;
+  IsHexed(): boolean;
+  IsRooted(): boolean;
+  IsSilenced(): boolean;
+  IsMagicImmune(): boolean;
+  IsInvulnerable(): boolean;
+  IsChanneling(): boolean;
+  IsUsingAbility(): boolean;
+  GetAbilityByName(name: string): Ability | undefined;
+  Action_UseAbility(ability: Ability): void;
+  Action_UseAbilityOnEntity(ability: Ability, target: Unit): void;
+  Action_UseAbilityOnLocation(ability: Ability, location: Vector): void;
   GetIncomingTrackingProjectiles(): TrackingProjectile[] | undefined;
   WasRecentlyDamagedByAnyHero(seconds: number): boolean;
   WasRecentlyDamagedByCreep(seconds: number): boolean;
@@ -69,6 +78,10 @@ declare interface Ability {
   GetLevel(): number;
   CanAbilityBeUpgraded(): boolean;
   GetHeroLevelRequiredToUpgrade(): number;
+  IsPassive(): boolean;
+  IsHidden(): boolean;
+  /** Learned, off cooldown, and enough mana. */
+  IsFullyCastable(): boolean;
 }
 
 declare const PURCHASE_ITEM_SUCCESS: number;

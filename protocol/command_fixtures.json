@@ -3,7 +3,10 @@
     { "body": "a1b2c3:3 move 1200.5 -300.0", "token": "a1b2c3:3", "kind": "move", "x": 1200.5, "y": -300.0 },
     { "body": "a1b2c3:0 noop", "token": "a1b2c3:0", "kind": "noop" },
     { "body": "ffffff:7 stop", "token": "ffffff:7", "kind": "stop" },
-    { "body": "ffffff:8 attack 42", "token": "ffffff:8", "kind": "attack", "target": 42 }
+    { "body": "ffffff:8 attack 42", "token": "ffffff:8", "kind": "attack", "target": 42 },
+    { "body": "ffffff:9 cast lina_flame_cloak none", "token": "ffffff:9", "kind": "cast", "name": "lina_flame_cloak", "on": "none" },
+    { "body": "ffffff:10 cast lion_impale unit 42", "token": "ffffff:10", "kind": "cast", "name": "lion_impale", "on": "unit", "target": 42 },
+    { "body": "ffffff:11 cast item_blink point 10.0 -20.5", "token": "ffffff:11", "kind": "cast", "name": "item_blink", "on": "point", "x": 10, "y": -20.5 }
   ],
   "invalid": [
     "",
@@ -15,7 +18,14 @@
     "a1b2c3:3 attack",
     "a1b2c3:3 attack x",
     "a1b2c3:3 attack 1.5",
-    "a1b2c3:3 noop extra"
+    "a1b2c3:3 noop extra",
+    "a1b2c3:3 cast",
+    "a1b2c3:3 cast lion_impale",
+    "a1b2c3:3 cast lion_impale unit",
+    "a1b2c3:3 cast lion_impale unit 1.5",
+    "a1b2c3:3 cast lion_impale point 1",
+    "a1b2c3:3 cast lion_impale none 1",
+    "a1b2c3:3 cast lion_impale sky"
   ],
   "team": [
     {

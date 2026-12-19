@@ -53,11 +53,9 @@ __foe = mkunit("npc_dota_creep_badguys_ranged", -1, -5900, -5000, 120, 300)
 function __creep:GetAttackTarget() return __foe end
 function __creep:GetAttackDamage() return 21 end
 function __creep:GetAttackPoint() return 0.467 end
-function __creep:GetSecondsPerAttack() return 1 end
+function __creep:GetSecondsPerAttack() __creep_reads = (__creep_reads or 0) + 1 return 1 end
 function __creep:GetAttackProjectileSpeed() return 0 end
 function __creep:GetLastAttackTime() return GameTime() - 0.25 end
-function __creep:GetAnimActivity() return 1503 end
-function __creep:GetAnimCycle() __cycle_reads = (__cycle_reads or 0) + 1 return 0.3 end
 function __creep:GetIncomingTrackingProjectiles()
   return {
     { location = Vector(-5700, -5400, 0), caster = __foe, is_attack = true },
@@ -106,10 +104,20 @@ function __newbot(pid, name)
     return { __creep }
   end
   function bot:GetNearbyTowers(r, enemies) return {} end
-  local function named(n, level, up) return { GetName = function() return n end, GetLevel = function() return level end,
+  local abil
+  local function no() return false end
+  bot.IsStunned, bot.IsRooted, bot.IsSilenced, bot.IsMagicImmune, bot.IsInvulnerable, bot.IsUsingAbility = no, no, no, no, no, no
+  function bot:IsHexed() return true end
+  function bot:IsChanneling() return __channeling == true end
+  function bot:GetAbilityByName(n) for _, a in pairs(abil) do if a:GetName() == n then return a end end end
+  function bot:Action_UseAbility(a) __orders[#__orders + 1] = self.pid .. " use " .. a:GetName() end
+  function bot:Action_UseAbilityOnEntity(a, u) __orders[#__orders + 1] = self.pid .. " use " .. a:GetName() .. " on " .. u:GetUnitName() end
+  function bot:Action_UseAbilityOnLocation(a, v) __orders[#__orders + 1] = string.format("%d use %s at %.0f %.0f", self.pid, a:GetName(), v.x, v.y) end
+  local function named(n, level, up) return { IsPassive = function() return n == "item_gloves" end, IsHidden = no,
+    IsFullyCastable = function() return level > 0 and not (__cooldown and n == "sniper_shrapnel") end, GetName = function() return n end, GetLevel = function() return level end,
     CanAbilityBeUpgraded = function() return up end, GetHeroLevelRequiredToUpgrade = function() return 3 end } end
-  local abil = { [0] = named("sniper_shrapnel", 1, true), [2] = named("generic_hidden", 0, true), [5] = named("sniper_assassinate", 0, false), [7] = named("plus_high_five", 1, false) }
-  local inv = { [0] = named("item_boots"), [9] = named("item_gloves") }
+  abil = { [0] = named("sniper_shrapnel", 1, true), [2] = named("generic_hidden", 0, true), [5] = named("sniper_assassinate", 0, false), [7] = named("plus_high_five", 1, false) }
+  local inv = { [0] = named("item_phase_boots", 1), [9] = named("item_gloves", 1) }
   function bot:GetAbilityPoints() return 1 end
   function bot:GetAbilityInSlot(i) return abil[i] end
   function bot:GetItemInSlot(i) return inv[i] end
@@ -257,6 +265,7 @@ describe("compiled shim in a Lua VM", () => {
     const tick = batch(1).bots[0];
     expect(tick.obs.self).toEqual({
       id: expect.any(Number), lvl: 3, gold: 812, range: 550, dmg: 61, ms: 290, ap: 0.17, ps: 3000, lh: 4, byHero: true, byCreep: false,
+      st: "s", casting: false, ready: [{ n: "sniper_shrapnel", l: 1 }, { n: "item_phase_boots", l: 1 }],
     }); // calls that fail (spa, byTower) are left out
     expect(tick.obs.eh).toEqual([{ id: expect.any(Number), n: "npc_dota_hero_viper", pid: 5, x: -5001, y: -4801, hp: 500, hpm: 620 }]);
     // the bot itself is filtered out of the ally list
@@ -272,7 +281,7 @@ describe("compiled shim in a Lua VM", () => {
     at(1);
     think();
     const c = batch(1).bots[0].obs.ac[0];
-    expect(c).toMatchObject({ dmg: 21, ap: 0.47, spa: 1, la: 0.25, act: 1503, cyc: 0.3 });
+    expect(c).toMatchObject({ dmg: 21, ap: 0.47, spa: 1, la: 0.25 });
     expect(c.tgt).not.toBe(c.id);
     expect(c.inc).toEqual([{ d: 500, by: c.tgt }]); // spells and unknown shooters are left out
   });
@@ -282,12 +291,12 @@ describe("compiled shim in a Lua VM", () => {
     at(1.0);
     think(0);
     think(2);
-    expect(run(L, "return tostring(__cycle_reads)")).toBe("1");
+    expect(run(L, "return tostring(__creep_reads)")).toBe("1");
     respond(1, 200, "0 b:0 noop");
     at(1.06);
     think(0);
     think(2);
-    expect(run(L, "return tostring(__cycle_reads)")).toBe("2");
+    expect(run(L, "return tostring(__creep_reads)")).toBe("2");
     const [a, b] = batch(2).bots;
     expect(a.obs.ac).toEqual(b.obs.ac);
   });
@@ -305,7 +314,7 @@ describe("compiled shim in a Lua VM", () => {
     expect(seen[0]).toEqual({
       pts: 1,
       ab: [{ n: "sniper_shrapnel", l: 1, up: true, req: 3 }],
-      it: [{ s: 0, n: "item_boots" }, { s: 9, n: "item_gloves" }],
+      it: [{ s: 0, n: "item_phase_boots" }, { s: 9, n: "item_gloves" }],
       shard: false,
       shard_wait: false,
       home: 812,
@@ -338,7 +347,7 @@ describe("compiled shim in a Lua VM", () => {
       "0 courier c0 6",
       "c0 buys item_relic",
       "0 swap 0 6",
-      "0 sell item_boots",
+      "0 sell item_phase_boots",
     ]);
     at(2.2);
     think();
@@ -474,6 +483,36 @@ describe("compiled shim in a Lua VM", () => {
     respond(4, 200, "0 b:4 attack 99999");
     think();
     expect(orders()).toEqual([hit]);
+    expect(log().filter((l) => l.includes("error"))).toEqual([]);
+  });
+
+  it("casts on nothing, a unit or a point, and skips what can't be cast", () => {
+    at(1.0);
+    think();
+    const id = batch(1).bots[0].obs.ac[0].id;
+    const steps = [
+      "item_phase_boots none",
+      `sniper_shrapnel unit ${id}`,
+      "sniper_shrapnel point 10 -20",
+      "sniper_shrapnel unit 99999", // unknown unit
+      "sniper_assassinate none", // not learned
+      "item_gloves none", // in the stash
+    ];
+    steps.forEach((s, i) => {
+      respond(i + 1, 200, `0 b:${i + 1} cast ${s}`);
+      think();
+      at(1.06 + i * 0.15);
+      think();
+    });
+    expect(orders()).toEqual([
+      "0 use item_phase_boots",
+      "0 use sniper_shrapnel on npc_dota_creep_goodguys_melee",
+      "0 use sniper_shrapnel at 10 -20",
+    ]);
+    run(L, "__cooldown = true");
+    respond(steps.length + 1, 200, "0 b:9 cast sniper_shrapnel point 10 -20");
+    think();
+    expect(orders()).toHaveLength(3);
     expect(log().filter((l) => l.includes("error"))).toEqual([]);
   });
 

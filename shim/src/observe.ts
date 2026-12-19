@@ -1,6 +1,7 @@
 // What a bot can see, sent to the brain with every tick.
 // The world-state socket isn't available on the normal client (Phase 0 finding),
 // so observations come from the bot API. Field names are short to keep ticks small.
+import { isCosmetic } from "./economy";
 import type { JsonValue } from "./json";
 import { unitId } from "./units";
 
@@ -8,6 +9,10 @@ import { unitId } from "./units";
 export const OBSERVE_RADIUS = 1600;
 /** What counts as being hit "recently". */
 const RECENT_S = 1.0;
+/** Talents start after these. */
+const LAST_ABILITY_SLOT = 8;
+const LAST_MAIN_SLOT = 5;
+const TP_SLOT = 15;
 
 type Kind = "hero" | "creep" | "tower";
 
@@ -43,6 +48,31 @@ function incoming(u: Unit): JsonValue[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
+/** One letter per status that matters for casting; undefined for none. */
+function status(u: Unit): string | undefined {
+  let s = "";
+  if (u.IsStunned() || u.IsHexed()) s += "s";
+  if (u.IsRooted()) s += "r";
+  if (u.IsSilenced()) s += "x";
+  if (u.IsMagicImmune()) s += "m";
+  if (u.IsInvulnerable()) s += "i";
+  if (u.IsChanneling()) s += "c";
+  return s === "" ? undefined : s;
+}
+
+/** Abilities and main-slot items that could be used right now. */
+function ready(bot: Unit): JsonValue[] {
+  const out: JsonValue[] = [];
+  const add = (a: Ability | undefined) => {
+    if (a === undefined || isCosmetic(a.GetName()) || a.IsPassive() || a.IsHidden() || !a.IsFullyCastable()) return;
+    out.push({ n: a.GetName(), l: a.GetLevel() });
+  };
+  for (let i = 0; i <= LAST_ABILITY_SLOT; i++) add(bot.GetAbilityInSlot(i));
+  for (let i = 0; i <= LAST_MAIN_SLOT; i++) add(bot.GetItemInSlot(i));
+  add(bot.GetItemInSlot(TP_SLOT));
+  return out;
+}
+
 function unitObs(u: Unit, kind: Kind): JsonValue {
   const id = unitId(u);
   const cached = cache[id];
@@ -66,8 +96,7 @@ function unitObs(u: Unit, kind: Kind): JsonValue {
     spa: optional(() => round2(u.GetSecondsPerAttack())),
     ps: optional(() => u.GetAttackProjectileSpeed()),
     la: optional(() => round2(GameTime() - u.GetLastAttackTime())),
-    act: kind === "creep" ? optional(() => u.GetAnimActivity()) : undefined,
-    cyc: kind === "creep" ? optional(() => round2(u.GetAnimCycle())) : undefined,
+    st: kind === "hero" ? optional(() => status(u)) : undefined,
     range: kind === "hero" ? optional(() => u.GetAttackRange()) : undefined,
     inc: kind === "creep" ? optional(() => incoming(u)) : undefined,
   };
@@ -108,6 +137,9 @@ export function observe(bot: Unit, slot: number): JsonValue {
       byHero: optional(() => bot.WasRecentlyDamagedByAnyHero(RECENT_S)),
       byCreep: optional(() => bot.WasRecentlyDamagedByCreep(RECENT_S)),
       byTower: optional(() => bot.WasRecentlyDamagedByTower(RECENT_S)),
+      st: optional(() => status(bot)),
+      casting: optional(() => bot.IsUsingAbility() || bot.IsChanneling()),
+      ready: optional(() => ready(bot)),
     },
     eh: list(bot.GetNearbyHeroes(OBSERVE_RADIUS, true, BOT_MODE_NONE), "hero"),
     ah: list(bot.GetNearbyHeroes(OBSERVE_RADIUS, false, BOT_MODE_NONE), "hero", pid),

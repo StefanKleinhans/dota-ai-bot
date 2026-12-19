@@ -2,6 +2,8 @@
 
 Each tick a bot does the first of these that applies:
   1. dead: forget everything (it starts fresh after respawning)
+     busy casting: let it finish
+     something worth casting: cast it (see casting.py)
   2. hurt: walk home (along the lane first) and stay there until healed
   3. too close to an enemy tower: step out of its range
   4. attack in progress: let it finish (a new order would cancel the wind-up)
@@ -17,9 +19,11 @@ import math
 from collections import deque
 from dataclasses import dataclass, field
 
+from .casting import Casting, Situation
 from .combat import MELEE_RANGE, damage_factor, fight_odds, health_at, hits_on
 from .commands import MAP_LIMIT, Command
 from .observation import UnitObs
+from .spells import Use, spell
 from .telemetry import Tick
 
 Point = tuple[float, float]
@@ -164,6 +168,7 @@ class _Bot:
     attacks: int = 0
     back_off_until: float = -1e9
     creeps_on_us_until: float = -1e9
+    casting_until: float = -1e9
 
 
 @dataclass
@@ -189,6 +194,7 @@ class LaningPolicy:
         self._bots: dict[int, _Bot] = {}
         self._creeps: dict[tuple[int, int], _Creep] = {}
         self._claims: dict[tuple[int, int], tuple[int, float]] = {}  # creep -> (pid, until)
+        self._casting = Casting()
         self._last_time = -1e9
 
     def decide(self, tick: Tick) -> Command | None:
@@ -202,6 +208,7 @@ class LaningPolicy:
             return None
         bot = self._bots.setdefault(tick.pid, _Bot())
         self._track(tick)
+        self._casting.track(tick)
         me = pos(tick)
         if dist(me, bot.moved_from) > 25:
             bot.moved_at, bot.moved_from = now, me
@@ -211,6 +218,18 @@ class LaningPolicy:
             bot.retreating = True
         elif hp >= RETURN_HP:
             bot.retreating = False
+        if self._should_back_off(tick, hp, now < bot.back_off_until):
+            bot.back_off_until = now + BACK_OFF_S
+
+        if tick.obs.me.casting or now < bot.casting_until:
+            return None
+        swinging = bot.target is not None and now < bot.launch_at
+        cast = None if swinging else self._casting.decide(tick, self._situation(tick, bot))
+        if cast is not None:
+            bot.casting_until = now + cast.busy_s
+            bot.target = bot.move_target = None  # the cast replaced those orders
+            return cast.command
+
         if bot.retreating:
             return self._move(bot, tick, self._way_home(tick))
 
@@ -229,8 +248,6 @@ class LaningPolicy:
 
         if tick.obs.me.hit_by_creep:
             bot.creeps_on_us_until = now + BACK_OFF_S
-        if self._should_back_off(tick, hp, now < bot.back_off_until):
-            bot.back_off_until = now + BACK_OFF_S
         if now < bot.back_off_until:
             return self._move(bot, tick, self._back_off(tick))
 
@@ -241,6 +258,16 @@ class LaningPolicy:
     @staticmethod
     def _heroes(tick: Tick) -> list[UnitObs]:
         return [h for h in tick.obs.enemy_heroes if h.hp > 0]
+
+    def _situation(self, tick: Tick, bot: _Bot) -> Situation:
+        return Situation(
+            odds=self._odds(tick),
+            backing_off=tick.dota_time < bot.back_off_until,
+            retreating=bot.retreating,
+            home=FOUNTAIN[tick.team],
+            lane_post=POST[(tick.team, lane_of(tick.pid))],
+            under_tower=self._tower_covers(tick, pos(tick)),
+        )
 
     def _odds(self, tick: Tick) -> float:
         me = pos(tick)
@@ -289,7 +316,9 @@ class LaningPolicy:
         if odds < TRADE_ODDS:
             return None
         # Hitting a hero makes nearby enemy creeps turn on us.
-        crowded = sum(dist(me, pos(c)) < 500 for c in creeps) > 2
+        # Orb abilities don't: use one instead of a normal hit when there is one.
+        orb = next((n for n, _ in stats.ready if (s := spell(n)) and s.use is Use.ORB), None)
+        crowded = orb is None and sum(dist(me, pos(c)) < 500 for c in creeps) > 2
         for hero in sorted(self._heroes(tick), key=lambda h: h.hp):
             gap = max(0.0, dist(me, pos(hero)) - stats.attack_range - HULL)
             killable = hero.hp <= KILL_HITS * stats.attack_damage
@@ -297,7 +326,8 @@ class LaningPolicy:
                 continue
             if self._tower_covers(tick, toward(me, pos(hero), gap)):
                 continue
-            return self._swing(tick, bot, hero, gap / max(stats.move_speed, 100.0))
+            order = self._swing(tick, bot, hero, gap / max(stats.move_speed, 100.0))
+            return Command.cast(orb, target=hero.id) if orb else order
         return None
 
     # --- last-hitting -----------------------------------------------------------------

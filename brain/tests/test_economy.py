@@ -51,7 +51,7 @@ class FakeGame:
 
     def __init__(self, hero, gold=600):
         self.hero, self.gold, self.t, self.level = hero, gold, -60.0, 1
-        self.slots: dict[int, str] = {}
+        self.slots: dict[int, str] = {15: "item_tpscroll"}
         self.courier: list[str] = []
         self.state, self.arrives, self.trip = "base", 0.0, None
         self.at_secret = False
@@ -160,6 +160,9 @@ class FakeGame:
                 assert not is_secret(item), "secret shop item bought at home"
                 if item == "item_aghanims_shard":
                     self.shard = True
+                elif item == "item_tpscroll":
+                    assert 15 not in self.slots, "bought a second scroll"
+                    self.slots[15] = item
                 elif not (self.home and self.put(item, range(CARRY))):
                     assert self.put(item, range(9, 15)), "stash overflow"
             self.gold -= cost(item)
@@ -283,6 +286,13 @@ def test_tries_another_skill_when_one_does_not_take():
     assert " level " in again and again.split()[-1] != line.split()[-1]
 
 
+def test_replaces_a_used_teleport_scroll():
+    game, eco = FakeGame(LION, gold=2000), EconomyManager("b")
+    game.points, game.t = 0, 300
+    del game.slots[15]
+    assert eco.decide(game.tick()).endswith("buy item_tpscroll")
+
+
 def test_buys_the_shard_once_even_if_the_game_never_confirms_it():
     """Seen live: Lion and Wraith King paid for a shard that HasModifier didn't report."""
     game, eco = FakeGame(LION, gold=50000), EconomyManager("b")
@@ -302,7 +312,7 @@ def test_a_refused_second_shard_counts_as_owned():
     game, eco = FakeGame(LION, gold=1400), EconomyManager("b")
     b = build_for(LION)
     game.points, game.t = 0, 1000
-    game.slots = dict(enumerate([*b.early, "item_tranquil_boots", "item_blink", "item_glimmer_cape"]))
+    game.slots = {15: "item_tpscroll"} | dict(enumerate([*b.early, "item_tranquil_boots", "item_blink", "item_glimmer_cape"]))
     assert eco.decide(game.tick()).endswith("buy item_aghanims_shard") or eco.goal(1) == "item_aghanims_shard"
     game.token, game.result = "b:i1", "purchase failed: 114"
     game.t += 1

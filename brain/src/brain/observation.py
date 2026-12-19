@@ -30,6 +30,7 @@ class UnitObs:
     activity: int | None = None
     cycle: float | None = None  # animation progress, 0 to 1
     attack_range: float | None = None  # heroes only
+    status: str = ""  # heroes: s stunned, r rooted, x silenced, m spell immune, i invulnerable, c channelling
     incoming: tuple[tuple[float, int], ...] = ()  # attack projectiles: (distance, shooter id)
 
     @property
@@ -59,6 +60,7 @@ class UnitObs:
                 activity=int(d["act"]) if d.get("act") is not None else None,
                 cycle=_opt(d, "cyc"),
                 attack_range=_opt(d, "range"),
+                status=str(d.get("st") or ""),
                 incoming=tuple((float(p["d"]), int(p["by"])) for p in d.get("inc") or ()),
             )
         except KeyError as e:
@@ -84,6 +86,9 @@ class SelfObs:
     hit_by_hero: bool = False
     hit_by_creep: bool = False
     hit_by_tower: bool = False
+    status: str = ""  # as for UnitObs
+    casting: bool = False
+    ready: tuple[tuple[str, int], ...] = ()  # abilities and items usable now, with their level
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +131,9 @@ class Observation:
                 hit_by_hero=bool(s.get("byHero")),
                 hit_by_creep=bool(s.get("byCreep")),
                 hit_by_tower=bool(s.get("byTower")),
+                status=str(s.get("st") or ""),
+                casting=bool(s.get("casting")),
+                ready=tuple((str(r["n"]), int(r.get("l", 1))) for r in s.get("ready") or ()),
             ),
             enemy_heroes=units("eh"),
             ally_heroes=units("ah"),

@@ -51,9 +51,18 @@ The samples are small and from different stages of a match, so treat 68% against
   Knight walked back next to Monkey King 2 s after the last hit.
 - Not tried in game: hurt bots run along their lane to the tower before turning home.
 
+## Abilities and active items (not tried in game yet)
+- Every ability is sorted by purpose from the game data (`brain/spells.py`); 112 of 128 heroes
+  have at least one the bots can use. Toggles, most channelled spells and the ones listed as
+  SKIP need their own logic.
+- `brain/casting.py` decides: interrupt, kill, survive, protect an ally, fight, harass, upkeep.
+- Items used: Blink, Glimmer Cape, Black King Bar, Satanic, Manta, Shiva's, Mask of Madness,
+  Phase and Arcane Boots, Magic Stick/Wand, teleport scrolls (which are also bought).
+- The JSON encoder is about 11 times faster in the test VM (42.6 -> 3.7 ms for a team batch
+  there). Check the batch sender's `Think` time in game.
+
 ## Known limits
-- Bots don't use abilities or active items, deny, or help each other in fights.
-- Bots don't buy wards, healing items or teleport scrolls.
+- Bots don't deny, leave their lane to help others, or buy wards and healing items.
 - Builds are Valve's own bot builds, which exist for 39 of 128 heroes. Others get a simple
   build by role. `npc_popular_items.txt` in the game files is years out of date; don't use it.
 - Fight odds count only health and normal attacks, not spells or items.
@@ -64,8 +73,8 @@ The samples are small and from different stages of a match, so treat 68% against
 - Bots only see 1600 units around themselves.
 
 ## Next
-- Use abilities and active items.
-- Make ticks smaller or cheaper to encode.
+- Test and tune abilities in game.
+- What to do after laning: group up, push, defend.
 - Builds and drafting from current match data.
 
 ## After a Dota update

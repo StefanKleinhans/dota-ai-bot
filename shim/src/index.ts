@@ -21,7 +21,7 @@ import { economyObs, runInstant } from "./economy";
 import { fallbackThink } from "./fallback";
 import { encodeJson, type JsonValue } from "./json";
 import { observe } from "./observe";
-import { parseTeamReply } from "./protocol";
+import { type Command, parseTeamReply } from "./protocol";
 import { sendSlot, teamPhase } from "./schedule";
 import { type BotState, getState, registerMember, team } from "./state";
 import { rotateUnits, unitById } from "./units";
@@ -229,6 +229,8 @@ function execute(bot: Unit, st: BotState): void {
     bot.Action_ClearActions(true);
   } else if (cmd.kind === "attack") {
     attack(bot, cmd.target);
+  } else if (cmd.kind === "cast") {
+    cast(bot, cmd);
   }
 }
 
@@ -248,6 +250,33 @@ function attack(bot: Unit, target: number): void {
     if (u.IsAlive()) bot.Action_AttackUnit(u, true);
   } catch {
     // The unit was removed from the game; the brain picks a new target next tick.
+  }
+}
+
+function findAbility(bot: Unit, name: string): Ability | undefined {
+  if (!name.startsWith("item_")) return bot.GetAbilityByName(name);
+  for (let slot = 0; slot <= 15; slot++) {
+    if (slot >= 6 && slot < 15) continue; // backpack and stash items can't be used
+    const item = bot.GetItemInSlot(slot);
+    if (item !== undefined && item.GetName() === name) return item;
+  }
+  return undefined;
+}
+
+function cast(bot: Unit, cmd: Command & { kind: "cast" }): void {
+  try {
+    const ability = findAbility(bot, cmd.name);
+    if (ability === undefined || !ability.IsFullyCastable()) return;
+    if (cmd.on === "none") {
+      bot.Action_UseAbility(ability);
+    } else if (cmd.on === "point") {
+      bot.Action_UseAbilityOnLocation(ability, Vector(cmd.x, cmd.y, 0));
+    } else {
+      const u = unitById(cmd.target);
+      if (u !== undefined && u.IsAlive()) bot.Action_UseAbilityOnEntity(ability, u);
+    }
+  } catch {
+    // The target was removed from the game; the brain decides again next tick.
   }
 }
 

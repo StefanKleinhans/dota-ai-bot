@@ -44,7 +44,7 @@ Each bot snapshot:
 
 | key | content |
 |---|---|
-| `self` | `{lvl, gold, range, dmg, ms}`: level, gold, attack range, attack damage, move speed. Optional: `{ap, ps, spa, lh}`: attack point (s), projectile speed, seconds per attack, last hits; `id`: the bot's own unit id; `{byHero, byCreep, byTower}`: damaged by these in the last second |
+| `self` | `{lvl, gold, range, dmg, ms}`: level, gold, attack range, attack damage, move speed. Optional: `{ap, ps, spa, lh}`: attack point (s), projectile speed, seconds per attack, last hits; `id`: the bot's own unit id; `{byHero, byCreep, byTower}`: damaged by these in the last second; `st`: own status (see below); `casting`: busy with an ability; `ready`: what can be cast now, as `[{n: name, l: level}]` |
 | `eh` / `ah` | enemy / allied heroes within 1600 (allies exclude the bot itself) |
 | `ec` / `ac` | enemy / allied lane creeps within 1600 |
 | `et` / `at` | enemy / allied towers within 1600 |
@@ -56,7 +56,7 @@ Units also carry attack details, each left out if the game doesn't provide it:
 | `tgt` | id of the unit it's attacking |
 | `dmg`, `ap`, `spa`, `ps` | attack damage, attack point (s), seconds per attack, projectile speed |
 | `la` | seconds since its last attack (`GameTime()` minus `GetLastAttackTime()`) |
-| `act`, `cyc` | creeps: animation activity and progress (0 to 1) |
+| `st` | heroes: letters for `s` stunned or hexed, `r` rooted, `x` silenced, `m` spell immune, `i` invulnerable, `c` channelling |
 | `inc` | creeps: attack projectiles heading for it, as `[{d: distance, by: shooter id}]` |
 | `range` | heroes: attack range |
 
@@ -77,6 +77,7 @@ fountain; `cour` the bot's courier: `{st: state, secret: distance to the secret 
 | `noop` | – | do nothing |
 | `stop` | – | `Action_ClearActions(true)` |
 | `move` | `<x> <y>` | `Action_MoveToLocation(Vector(x, y, 0))` |
+| `cast` | `<name> none`, `<name> unit <unit id>` or `<name> point <x> <y>` | use an ability, or an item in a main slot; ignored if it can't be cast right now |
 | `attack` | `<unit id>` | `Action_AttackUnit(unit, true)`: one attack; ignored if the unit is gone |
 
 A bot can also get one **immediate action** per reply, on its own line. It runs next to the main

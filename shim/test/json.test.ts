@@ -17,8 +17,15 @@ describe("encodeJson", () => {
     expect(JSON.parse(encodeJson(tick))).toEqual(tick);
   });
 
-  it("sorts keys and skips undefined", () => {
+  it("skips undefined", () => {
     expect(encodeJson({ b: 1, a: undefined, c: "x" })).toBe('{"b":1,"c":"x"}');
+  });
+
+  it("doesn't reuse an object from an earlier batch", () => {
+    const unit = { id: 1, hp: 500 };
+    expect(JSON.parse(encodeJson([unit, unit]))).toEqual([unit, unit]);
+    unit.hp = 400;
+    expect(JSON.parse(encodeJson([unit]))).toEqual([{ id: 1, hp: 400 }]);
   });
 
   it("escapes strings", () => {

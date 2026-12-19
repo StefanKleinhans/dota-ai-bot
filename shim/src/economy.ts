@@ -38,7 +38,7 @@ function section<T>(read: () => T): T | undefined {
 }
 
 /** Event and Dota Plus extras are listed as abilities too. */
-function isCosmetic(name: string): boolean {
+export function isCosmetic(name: string): boolean {
   return name.startsWith("plus_") || name.startsWith("seasonal_");
 }
 
