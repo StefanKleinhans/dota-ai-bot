@@ -17,6 +17,8 @@ DATA_FILE = Path(__file__).parent / "data" / "gamedata.json"
 
 # Only useful when activated, which bots can't do yet.
 SKIP = {"item_dust", "item_bottle"}
+# The game gives these out by itself and refuses to have them learned (seen live).
+AUTOMATIC_SKILLS = {"special_bonus_attributes"}
 STAT_ITEM = {"strength": "item_bracer", "agility": "item_wraith_band", "intellect": "item_null_talisman"}
 GENERIC_SUPPORT = ["item_tranquil_boots", "item_glimmer_cape", "item_force_staff", "item_aether_lens", "item_aghanims_shard"]
 GENERIC_MELEE = ["item_phase_boots", "item_sange_and_yasha", "item_black_king_bar", "item_assault", "item_aghanims_shard"]
@@ -49,7 +51,7 @@ def build_for(hero: str) -> Build:
         early.insert(0, "item_quelling_blade")
     core = d.get("core") or (GENERIC_SUPPORT if support else GENERIC_MELEE if d["melee"] else GENERIC_RANGED)
     return Build(
-        skills=tuple(d.get("skills", ())),
+        skills=tuple(s for s in d.get("skills", ()) if s not in AUTOMATIC_SKILLS),
         early=tuple(i for i in early if i not in core),
         core=tuple(i for i in core if i not in SKIP),
         abilities=tuple(d["abilities"]),

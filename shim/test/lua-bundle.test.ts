@@ -108,7 +108,7 @@ function __newbot(pid, name)
   function bot:GetNearbyTowers(r, enemies) return {} end
   local function named(n, level, up) return { GetName = function() return n end, GetLevel = function() return level end,
     CanAbilityBeUpgraded = function() return up end, GetHeroLevelRequiredToUpgrade = function() return 3 end } end
-  local abil = { [0] = named("sniper_shrapnel", 1, true), [2] = named("generic_hidden", 0, true), [5] = named("sniper_assassinate", 0, false) }
+  local abil = { [0] = named("sniper_shrapnel", 1, true), [2] = named("generic_hidden", 0, true), [5] = named("sniper_assassinate", 0, false), [7] = named("plus_high_five", 1, false) }
   local inv = { [0] = named("item_boots"), [9] = named("item_gloves") }
   function bot:GetAbilityPoints() return 1 end
   function bot:GetAbilityInSlot(i) return abil[i] end
@@ -307,6 +307,7 @@ describe("compiled shim in a Lua VM", () => {
       ab: [{ n: "sniper_shrapnel", l: 1, up: true, req: 3 }],
       it: [{ s: 0, n: "item_boots" }, { s: 9, n: "item_gloves" }],
       shard: false,
+      shard_wait: false,
       home: 812,
       cour: { st: "base", secret: 4000, it: [] }, // its own courier, not the first one
     });

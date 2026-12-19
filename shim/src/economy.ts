@@ -9,6 +9,9 @@ const ABILITY_SLOTS = 30;
 /** 0-5 main, 6-8 backpack, 9-14 stash, 15 teleport scroll, 16 neutral item. */
 const ITEM_SLOTS = 17;
 const COURIER_ITEM_SLOTS = 9;
+const SHARD = "modifier_item_aghanims_shard";
+/** Bought, but no upgrade chosen yet. */
+const SHARD_WAITING = "modifier_item_aghanims_shard_wait_for_upgrade_selected";
 
 const couriers: Record<number, Unit | undefined> = {};
 
@@ -34,6 +37,11 @@ function section<T>(read: () => T): T | undefined {
   }
 }
 
+/** Event and Dota Plus extras are listed as abilities too. */
+function isCosmetic(name: string): boolean {
+  return name.startsWith("plus_") || name.startsWith("seasonal_");
+}
+
 function abilities(bot: Unit): JsonValue[] {
   const out: JsonValue[] = [];
   for (let i = 0; i < ABILITY_SLOTS; i++) {
@@ -42,7 +50,7 @@ function abilities(bot: Unit): JsonValue[] {
     const name = a.GetName();
     const level = a.GetLevel();
     const up = a.CanAbilityBeUpgraded();
-    if (name === "generic_hidden" || (level === 0 && !up)) continue;
+    if (name === "generic_hidden" || isCosmetic(name) || (level === 0 && !up)) continue;
     out.push({ n: name, l: level, up, req: up ? section(() => a.GetHeroLevelRequiredToUpgrade()) : undefined });
   }
   return out;
@@ -74,7 +82,7 @@ function courierState(s: number): string {
   if (s === COURIER_STATE_DELIVERING_ITEMS) return "delivering";
   if (s === COURIER_STATE_RETURNING_TO_BASE) return "returning";
   if (s === COURIER_STATE_DEAD) return "dead";
-  return "unknown";
+  return `unknown ${s}`; // seen live while travelling to the secret shop
 }
 
 /** Sent every few ticks. A part that can't be read is left out. */
@@ -83,7 +91,9 @@ export function economyObs(bot: Unit): JsonValue {
     pts: section(() => bot.GetAbilityPoints()),
     ab: section(() => abilities(bot)),
     it: section(() => items(bot, ITEM_SLOTS)),
-    shard: section(() => bot.HasModifier("modifier_item_aghanims_shard")),
+    shard: section(() => bot.HasModifier(SHARD) || bot.HasModifier(SHARD_WAITING)),
+    // Whether the game picks a shard upgrade for bots isn't known yet: report it separately.
+    shard_wait: section(() => bot.HasModifier(SHARD_WAITING)),
     home: section(() => Math.floor(bot.DistanceFromFountain())),
     cour: section(() => courier(bot.GetPlayerID())),
   };

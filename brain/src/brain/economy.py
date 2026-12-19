@@ -7,10 +7,10 @@ immediate action, which runs next to the bot's main command without interrupting
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .builds import Build, build_for, cost, first_unbuilt, is_secret, leftovers, next_skill, shopping_list
+from .builds import AUTOMATIC_SKILLS, Build, all_parts, build_for, cost, first_unbuilt, is_secret, leftovers, next_skill, shopping_list
 from .telemetry import Tick
 
 log = logging.getLogger(__name__)
@@ -27,6 +27,7 @@ EARLY_DONE = 2  # with this many core items finished, early items are no longer 
 SMALL_DONE = 4
 SMALL_ITEM = 1000
 SHARD = "item_aghanims_shard"
+ALREADY_OWNED = "purchase failed: 114"  # the answer to buying a second shard (seen live)
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,7 @@ class _Bot:
     blocked: dict[str, float] = field(default_factory=dict)  # item or skill -> until
     courier_order: tuple[str, float] = ("", -1e9)
     goal: str | None = None
+    bought_shard: bool = False
 
 
 class EconomyManager:
@@ -110,8 +112,13 @@ class EconomyManager:
         if tick.eco is None:
             return None
         eco = Economy.from_json(tick.eco)
+        if eco.has_shard:
+            bot.bought_shard = True
         if bot.pending is not None:
             self._settle(tick, bot, eco)
+        # It's used up when bought, and the game doesn't always say we have it (seen live).
+        # Never risk paying for it twice.
+        eco = replace(eco, has_shard=bot.bought_shard)
 
         action = self._next(tick, bot, eco)
         if action is None:
@@ -135,6 +142,9 @@ class EconomyManager:
         failed = tick.instant_result != "ok"
         if verb == "level" and bot.learning is not None:
             failed = failed or eco.levels.get(bot.learning[0], 0) <= bot.learning[1]
+        elif action == f"buy {SHARD}" and (not failed or tick.instant_result == ALREADY_OWNED):
+            bot.bought_shard = True
+            return
         if failed:
             log.warning("pid=%d %s didn't work: %s", tick.pid, action, tick.instant_result)
             bot.blocked[arg] = tick.dota_time + BLOCK_S
@@ -156,7 +166,10 @@ class EconomyManager:
     def _learn(tick: Tick, bot: _Bot, eco: Economy, build: Build) -> str | None:
         if eco.points <= 0:
             return None
-        available = {n for n, req in eco.upgradable.items() if req <= tick.obs.me.level and n not in bot.blocked}
+        available = {
+            n for n, req in eco.upgradable.items()
+            if req <= tick.obs.me.level and n not in bot.blocked and n not in AUTOMATIC_SKILLS
+        }
         skill = next_skill(build, eco.levels, available)
         if skill is None:
             return None
@@ -170,7 +183,10 @@ class EconomyManager:
         owned = eco.owned()
         finished = sum(item in owned for item in build.core)
         if finished < EARLY_DONE:
-            return [*build.early, *build.core]
+            # An early item that a core item is built from (a Quelling Blade for Battle Fury) is
+            # only a goal until we have it, so the core item can use it up.
+            shared = {i for i in build.early if i in owned and any(i in all_parts(c) for c in build.core)}
+            return [*(i for i in build.early if i not in shared), *build.core]
         # Later on, small core items (stat items, mostly) make room for the big ones.
         return [i for i in build.core if finished < SMALL_DONE or cost(i) >= SMALL_ITEM]
 
@@ -192,11 +208,13 @@ class EconomyManager:
                 if not is_secret(item):
                     return f"buy {item}"
         for item in affordable:
-            if is_secret(item) and eco.courier_state in ("idle", "base", "moving"):
+            if is_secret(item) and eco.courier_state not in (None, "dead"):
+                # Go by where it is: a courier on its way to the secret shop, or waiting
+                # there, reports a state we don't know (seen live).
                 if eco.courier_secret_distance <= AT_SECRET_SHOP:
                     return f"cbuy {item}"
                 # Deliver what's waiting first, then send the courier shopping.
-                if not eco.courier_items and not eco.stash() and eco.courier_state != "moving":
+                if not eco.courier_items and not eco.stash() and eco.courier_state in ("idle", "base"):
                     return self._send_courier(tick, bot, "secret")
         return None
 
@@ -211,13 +229,20 @@ class EconomyManager:
         return f"courier {order}"
 
     def _courier(self, tick: Tick, bot: _Bot, eco: Economy) -> str | None:
-        if not tick.alive or len(eco.carried()) >= CARRY or eco.courier_state not in ("idle", "base", "returning"):
+        # Done at the secret shop: _shop would have bought something if it still could.
+        waiting = eco.courier_secret_distance <= AT_SECRET_SHOP and eco.courier_state not in (None, "dead")
+        if waiting and not eco.courier_items:
+            return self._send_courier(tick, bot, "return")
+        if not tick.alive or len(eco.carried()) >= CARRY:
             return None
-        if eco.stash():
-            return self._send_courier(tick, bot, "deliver")
+        if not waiting and eco.courier_state not in ("idle", "base", "returning"):
+            return None
         if eco.courier_items:
             return self._send_courier(tick, bot, "transfer")
-        if eco.courier_state == "idle":
+        if eco.stash():
+            return self._send_courier(tick, bot, "deliver")
+        # Couriers also call themselves idle when parked at base, so ask only once.
+        if eco.courier_state == "idle" and bot.courier_order[0] != "return":
             return self._send_courier(tick, bot, "return")
         return None
 

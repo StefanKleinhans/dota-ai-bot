@@ -127,7 +127,7 @@ class FakeGame:
         if self.trip and self.t >= self.arrives:
             trip, self.trip = self.trip, None
             if trip == "secret":
-                self.state, self.at_secret = "idle", True
+                self.at_secret = True  # still "unknown", as seen live
             elif trip == "return":
                 self.state = "base"
             else:
@@ -167,7 +167,7 @@ class FakeGame:
             self.at_secret = False
             if args[0] == "deliver":
                 self.courier += [self.slots.pop(s) for s in range(9, 15) if s in self.slots]
-            self.state = {"secret": "moving", "return": "returning"}.get(args[0], "delivering")
+            self.state = {"secret": "unknown", "return": "returning"}.get(args[0], "delivering")
             self.trip, self.arrives = args[0], self.t + 20
         elif verb == "sell":
             self.gold += cost(self.slots.pop(int(args[0]))) // 2
@@ -200,6 +200,18 @@ def test_every_hero_spends_its_skill_points(hero):
             game.t += 1
         assert game.points == 0 or not [a for a in game.available() if a.get("req", 99) <= level], level
     assert game.skills.get(build_for(hero).abilities[-1]) == 3
+
+
+def test_early_items_are_reused_as_parts():
+    """Seen live: Juggernaut bought a second Quelling Blade for his Battle Fury."""
+    game, eco = FakeGame("npc_dota_hero_juggernaut"), EconomyManager("b")
+    while "item_bfury" not in game.slots.values() and game.t < 2000:
+        line = eco.decide(game.tick())
+        if line:
+            game.run(line)
+        game.advance(1.5)
+        game.gold += 15
+    assert game.log.count("buy item_quelling_blade") == 1
 
 
 @pytest.mark.parametrize("hero", distinct_builds())
@@ -254,6 +266,14 @@ def test_leaves_a_failed_purchase_alone_for_a_while():
     assert eco.decide(game.tick()).endswith(item)
 
 
+def test_never_asks_for_attribute_bonuses():
+    from dataclasses import replace
+
+    t = FakeGame(LION, gold=0).tick()
+    only = {**t.eco, "ab": [{"n": "special_bonus_attributes", "l": 0, "up": True, "req": 1}]}
+    assert EconomyManager("b").decide(replace(t, eco=only)) is None
+
+
 def test_tries_another_skill_when_one_does_not_take():
     game, eco = FakeGame(LION), EconomyManager("b")
     line = eco.decide(game.tick())
@@ -261,6 +281,43 @@ def test_tries_another_skill_when_one_does_not_take():
     game.t += 0.6
     again = eco.decide(game.tick())
     assert " level " in again and again.split()[-1] != line.split()[-1]
+
+
+def test_buys_the_shard_once_even_if_the_game_never_confirms_it():
+    """Seen live: Lion and Wraith King paid for a shard that HasModifier didn't report."""
+    game, eco = FakeGame(LION, gold=50000), EconomyManager("b")
+    game.t = 1000
+    for _ in range(400):
+        tick = game.tick()
+        tick.eco["shard"] = False
+        line = eco.decide(tick)
+        if line:
+            game.run(line)
+        game.advance(1.5)
+    assert game.log.count("buy item_aghanims_shard") == 1
+
+
+def test_a_refused_second_shard_counts_as_owned():
+    """After a brain restart, the first answer tells us the bot already has one."""
+    game, eco = FakeGame(LION, gold=1400), EconomyManager("b")
+    b = build_for(LION)
+    game.points, game.t = 0, 1000
+    game.slots = dict(enumerate([*b.early, "item_tranquil_boots", "item_blink", "item_glimmer_cape"]))
+    assert eco.decide(game.tick()).endswith("buy item_aghanims_shard") or eco.goal(1) == "item_aghanims_shard"
+    game.token, game.result = "b:i1", "purchase failed: 114"
+    game.t += 1
+    eco.decide(game.tick())
+    assert eco.goal(1) == "item_aether_lens"
+
+
+def test_sends_an_idle_courier_home_only_once():
+    game, eco = FakeGame(LION, gold=0), EconomyManager("b")
+    game.points, game.state = 0, "idle"
+    assert eco.decide(game.tick()).endswith("courier return")
+    game.token, game.result = "b:i1", "ok"
+    for _ in range(20):
+        game.t += 1
+        assert eco.decide(game.tick()) is None
 
 
 def test_does_not_send_the_courier_to_a_dead_hero():

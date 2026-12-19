@@ -18,6 +18,21 @@
   (6.9 with the old estimate from recent damage), over about 2,100 samples.
 - Bots trade with heroes and back off from fights they'd lose.
 
+- Items and skills (match 3, a Turbo lobby): bots follow their skill builds, buy and combine
+  items, and use the courier for deliveries and the secret shop. At about 13:45 Wraith King had
+  Radiance and Sven had Harpoon.
+- The brain can be updated mid-match without bots losing track of their items.
+
+## Items and skills: what the live match taught us
+- A courier travelling to or waiting at the secret shop reports a state our constants don't
+  cover. Use its distance to the shop instead.
+- The game hands out `special_bonus_attributes` by itself and refuses to have it learned.
+- Buying Aghanim's Shard works, but `HasModifier("modifier_item_aghanims_shard")` stays false.
+  A second purchase is refused with code 114 and costs nothing. The game files mention a
+  "wait for upgrade selected" state, so the shard may need a choice that bots can't make.
+  **Open:** the shim now reports that state as `shard_wait`; check it in the next match.
+- Not seen yet: selling outgrown items (no bot's bags were full).
+
 ## Last hits (2026-12-19, side lanes only)
 Share of low-health creeps that died near a lane's bots and that those bots last-hit. Mid is
 left out because Viper faces the human player there.
@@ -37,19 +52,25 @@ The samples are small and from different stages of a match, so treat 68% against
 - Not tried in game: hurt bots run along their lane to the tower before turning home.
 
 ## Known limits
-- Bots don't spend gold: 2,500-4,200 unspent each at 7:00.
-- Bots don't use abilities, deny or help each other in fights. It isn't checked whether they
-  spend their skill points.
+- Bots don't use abilities or active items, deny, or help each other in fights.
+- Bots don't buy wards, healing items or teleport scrolls.
+- Builds are Valve's own bot builds, which exist for 39 of 128 heroes. Others get a simple
+  build by role. `npc_popular_items.txt` in the game files is years out of date; don't use it.
 - Fight odds count only health and normal attacks, not spells or items.
-- The bot that sends the team's batch has a `Think` of 2.4-2.9 ms at p95 (4.4 ms at most),
-  because ticks are larger now. Watch this when adding more data.
+- The bot that sends the team's batch has a `Think` of 3.4-3.9 ms at p95 (7.3 ms at most),
+  up from 2.4-2.9 ms, because ticks keep growing. Needs trimming before much more is added.
 - The world-state launch options don't work on the normal client, so bots report their
   own observations. Those launch options can be removed.
 - Bots only see 1600 units around themselves.
 
 ## Next
-- Buy items and spend skill points, with builds per hero.
-- Use abilities.
+- Use abilities and active items.
+- Make ticks smaller or cheaper to encode.
+- Builds and drafting from current match data.
+
+## After a Dota update
+`python scripts/extract_game_data.py` (in `brain/`) rereads items, recipes, abilities and
+builds from the installed game. Then run the tests, which play every build through a fake shop.
 
 ## Starting a test match
 1. Run the brain: `python -m brain --policy laning --no-worldstate` (in `brain/`, venv active).
