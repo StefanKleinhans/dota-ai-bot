@@ -49,7 +49,42 @@ declare interface Unit {
   Action_MoveToLocation(location: Vector): void;
   Action_ClearActions(stop: boolean): void;
   Action_AttackUnit(target: Unit, once: boolean): void;
+  GetAbilityPoints(): number;
+  GetAbilityInSlot(slot: number): Ability | undefined;
+  GetItemInSlot(slot: number): Ability | undefined;
+  HasModifier(name: string): boolean;
+  DistanceFromFountain(): number;
+  DistanceFromSecretShop(): number;
+  ActionImmediate_LevelAbility(name: string): void;
+  /** Returns a PURCHASE_ITEM_* code. Couriers can buy too, at the shop they stand at. */
+  ActionImmediate_PurchaseItem(name: string): number;
+  ActionImmediate_SellItem(item: Ability): void;
+  ActionImmediate_SwapItems(a: number, b: number): void;
+  ActionImmediate_Courier(courier: Unit, action: number): void;
 }
+
+/** Items are abilities too. */
+declare interface Ability {
+  GetName(): string;
+  GetLevel(): number;
+  CanAbilityBeUpgraded(): boolean;
+  GetHeroLevelRequiredToUpgrade(): number;
+}
+
+declare const PURCHASE_ITEM_SUCCESS: number;
+declare const COURIER_STATE_IDLE: number;
+declare const COURIER_STATE_AT_BASE: number;
+declare const COURIER_STATE_MOVING: number;
+declare const COURIER_STATE_DELIVERING_ITEMS: number;
+declare const COURIER_STATE_RETURNING_TO_BASE: number;
+declare const COURIER_STATE_DEAD: number;
+declare const COURIER_ACTION_RETURN: number;
+declare const COURIER_ACTION_SECRET_SHOP: number;
+declare const COURIER_ACTION_TRANSFER_ITEMS: number;
+declare const COURIER_ACTION_TAKE_AND_TRANSFER_ITEMS: number;
+declare function GetNumCouriers(this: void): number;
+declare function GetCourier(this: void, index: number): Unit | undefined;
+declare function GetCourierState(this: void, courier: Unit): number;
 
 declare interface TrackingProjectile {
   location: Vector;

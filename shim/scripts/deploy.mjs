@@ -24,6 +24,8 @@ const files = [
   [join(shimRoot, "dist", "shim_core.lua"), "shim_core.lua"],
   [join(shimRoot, "lua", "bot_generic.lua"), "bot_generic.lua"],
   [join(shimRoot, "lua", "hero_selection.lua"), "hero_selection.lua"],
+  [join(shimRoot, "lua", "item_purchase_generic.lua"), "item_purchase_generic.lua"],
+  [join(shimRoot, "lua", "ability_item_usage_generic.lua"), "ability_item_usage_generic.lua"],
 ];
 
 function fail(msg) {

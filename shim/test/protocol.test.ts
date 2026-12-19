@@ -52,6 +52,22 @@ describe("parseTeamReply (shared fixtures)", () => {
     });
   }
   it("handles undefined body", () => {
-    expect(parseTeamReply(undefined)).toEqual({ commands: [], badLines: 0 });
+    expect(parseTeamReply(undefined)).toEqual({ commands: [], instants: [], badLines: 0 });
+  });
+});
+
+describe("immediate actions", () => {
+  it("parses them next to the main command", () => {
+    const reply = parseTeamReply("3 b:1 noop\n3 b:i1 do buy item_boots\n3 b:i2 do sell 4\n3 b:i3 do swap 0 6");
+    expect(reply.badLines).toBe(0);
+    expect(reply.commands).toHaveLength(1);
+    expect(reply.instants).toEqual([
+      { pid: 3, command: { token: "b:i1", verb: "buy", name: "item_boots" } },
+      { pid: 3, command: { token: "b:i2", verb: "sell", slot: 4 } },
+      { pid: 3, command: { token: "b:i3", verb: "swap", a: 0, b: 6 } },
+    ]);
+  });
+  it.each(["do", "do buy", "do buy a b", "do sell x", "do sell 17", "do swap 1", "do swap 1 -2", "do dance 1"])("rejects %s", (line) => {
+    expect(parseTeamReply(`0 b:1 ${line}`)).toEqual({ commands: [], instants: [], badLines: 1 });
   });
 });

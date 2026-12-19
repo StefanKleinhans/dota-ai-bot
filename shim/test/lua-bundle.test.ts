@@ -106,6 +106,20 @@ function __newbot(pid, name)
     return { __creep }
   end
   function bot:GetNearbyTowers(r, enemies) return {} end
+  local function named(n, level, up) return { GetName = function() return n end, GetLevel = function() return level end,
+    CanAbilityBeUpgraded = function() return up end, GetHeroLevelRequiredToUpgrade = function() return 3 end } end
+  local abil = { [0] = named("sniper_shrapnel", 1, true), [2] = named("generic_hidden", 0, true), [5] = named("sniper_assassinate", 0, false) }
+  local inv = { [0] = named("item_boots"), [9] = named("item_gloves") }
+  function bot:GetAbilityPoints() return 1 end
+  function bot:GetAbilityInSlot(i) return abil[i] end
+  function bot:GetItemInSlot(i) return inv[i] end
+  function bot:HasModifier(m) return false end
+  function bot:DistanceFromFountain() return 812.7 end
+  function bot:ActionImmediate_LevelAbility(n) __orders[#__orders + 1] = self.pid .. " level " .. n end
+  function bot:ActionImmediate_PurchaseItem(n) __orders[#__orders + 1] = self.pid .. " buy " .. n return n == "item_relic" and 33 or -1 end
+  function bot:ActionImmediate_SellItem(i) __orders[#__orders + 1] = self.pid .. " sell " .. i:GetName() end
+  function bot:ActionImmediate_SwapItems(a, b) __orders[#__orders + 1] = self.pid .. " swap " .. a .. " " .. b end
+  function bot:ActionImmediate_Courier(c, a) __orders[#__orders + 1] = self.pid .. " courier " .. c.name .. " " .. a end
   __bots[pid] = bot
   return bot
 end
@@ -116,6 +130,24 @@ function GetBot() return __bots[__current] end
 function GetAncient(team)
   return { GetLocation = function(self) return Vector(-6000, -5800, 0) end }
 end
+
+PURCHASE_ITEM_SUCCESS = -1
+COURIER_STATE_IDLE, COURIER_STATE_AT_BASE, COURIER_STATE_MOVING = 0, 1, 2
+COURIER_STATE_DELIVERING_ITEMS, COURIER_STATE_RETURNING_TO_BASE, COURIER_STATE_DEAD = 3, 4, 5
+COURIER_ACTION_RETURN, COURIER_ACTION_SECRET_SHOP = 0, 1
+COURIER_ACTION_TRANSFER_ITEMS, COURIER_ACTION_TAKE_AND_TRANSFER_ITEMS = 4, 6
+local function mkcourier(name, pid)
+  local c = { name = name }
+  function c:GetPlayerID() return pid end
+  function c:DistanceFromSecretShop() return 4000.5 end
+  function c:GetItemInSlot(i) return nil end
+  function c:ActionImmediate_PurchaseItem(n) __orders[#__orders + 1] = name .. " buys " .. n return -1 end
+  return c
+end
+local __couriers = { [0] = mkcourier("c1", 1), [1] = mkcourier("c0", 0) }
+function GetNumCouriers() return 2 end
+function GetCourier(i) return __couriers[i] end
+function GetCourierState(c) return COURIER_STATE_AT_BASE end
 
 function CreateHTTPRequest(url)
   local r = { url = url }
@@ -258,6 +290,65 @@ describe("compiled shim in a Lua VM", () => {
     expect(run(L, "return tostring(__cycle_reads)")).toBe("2");
     const [a, b] = batch(2).bots;
     expect(a.obs.ac).toEqual(b.obs.ac);
+  });
+
+  it("reports abilities, items and courier with every fourth tick", () => {
+    const seen: unknown[] = [];
+    for (let i = 0; i < 8; i++) {
+      at(1.01 + i * 0.15);
+      think();
+      const eco = batch(i + 1).bots[0].eco;
+      if (eco !== undefined) seen.push(eco);
+      respond(i + 1, 200, "0 b:0 noop");
+    }
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toEqual({
+      pts: 1,
+      ab: [{ n: "sniper_shrapnel", l: 1, up: true, req: 3 }],
+      it: [{ s: 0, n: "item_boots" }, { s: 9, n: "item_gloves" }],
+      shard: false,
+      home: 812,
+      cour: { st: "base", secret: 4000, it: [] }, // its own courier, not the first one
+    });
+  });
+
+  it("runs immediate actions next to the main command, once per token", () => {
+    at(1.0);
+    think();
+    respond(1, 200, "0 b:1 move 10 20\n0 b:i1 do buy item_relic");
+    think();
+    expect(orders()).toEqual(["0 move 10.0 20.0", "0 buy item_relic"]);
+    at(1.06);
+    think();
+    expect(batch(2).bots[0]).toMatchObject({ inst: "b:i1", inst_res: "purchase failed: 33" });
+    respond(2, 200, "0 b:1 move 10 20\n0 b:i1 do buy item_relic"); // already ran
+    think();
+    expect(orders()).toHaveLength(2);
+
+    const steps = ["level sniper_shrapnel", "courier deliver", "cbuy item_relic", "swap 0 6", "sell 0", "sell 4"];
+    steps.forEach((step, i) => {
+      at(1.21 + i * 0.15);
+      think();
+      respond(i + 3, 200, `0 b:1 move 10 20\n0 b:i${i + 2} do ${step}`);
+      think();
+    });
+    expect(orders().slice(2)).toEqual([
+      "0 level sniper_shrapnel",
+      "0 courier c0 6",
+      "c0 buys item_relic",
+      "0 swap 0 6",
+      "0 sell item_boots",
+    ]);
+    at(2.2);
+    think();
+    expect(batch(steps.length + 3).bots[0].inst_res).toBe("empty slot");
+  });
+
+  it("switches off Dota's default shopping and skilling", () => {
+    loadEntry(L, "lua/item_purchase_generic.lua", "BUY");
+    loadEntry(L, "lua/ability_item_usage_generic.lua", "USE");
+    run(L, "BUY.ItemPurchaseThink() USE.AbilityLevelUpThink() USE.AbilityUsageThink() USE.ItemUsageThink() USE.CourierUsageThink() USE.BuybackUsageThink()");
+    expect(orders()).toEqual([]);
   });
 
   it("batches the whole team into one request per slot", () => {

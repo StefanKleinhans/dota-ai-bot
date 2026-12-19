@@ -11,6 +11,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .commands import CommandBook
+from .economy import EconomyManager
 from .laning import LaningPolicy
 from .policy import OperatorPolicy, PatrolPolicy, Policy
 from .server import BrainState, create_app
@@ -33,6 +34,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="address to bind (repeatable). Default: 127.0.0.1 and ::1, in case Dota resolves localhost to IPv6",
     )
     p.add_argument("--policy", choices=sorted(POLICIES), default="operator")
+    p.add_argument("--no-economy", action="store_true", help="don't spend skill points or gold")
     p.add_argument("--no-worldstate", action="store_true", help="don't connect to the world-state sockets")
     p.add_argument("--ws-radiant", type=int, default=12120)
     p.add_argument("--ws-dire", type=int, default=12121)
@@ -51,7 +53,9 @@ async def run(args: argparse.Namespace) -> None:
             WorldStateClient(TEAM_DIRE, args.ws_dire, decoder=decoder, record_dir=args.record_dir),
         ]
 
-    state = BrainState(book=CommandBook(), telemetry=Telemetry(), policy=policy, worldstate=clients)
+    book = CommandBook()
+    economy = None if args.no_economy else EconomyManager(book.boot_id)
+    state = BrainState(book=book, telemetry=Telemetry(), policy=policy, worldstate=clients, economy=economy)
     runner = web.AppRunner(create_app(state), access_log=None)
     await runner.setup()
 

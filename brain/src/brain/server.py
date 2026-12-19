@@ -10,6 +10,7 @@ from typing import Any
 from aiohttp import web
 
 from .commands import Command, CommandBook
+from .economy import EconomyManager
 from .policy import OperatorPolicy, Policy
 from .telemetry import Telemetry, Tick
 from .worldstate import WorldStateClient
@@ -23,6 +24,7 @@ class BrainState:
     telemetry: Telemetry = field(default_factory=Telemetry)
     policy: Policy = field(default_factory=OperatorPolicy)
     worldstate: list[WorldStateClient] = field(default_factory=list)
+    economy: EconomyManager | None = None  # None: bots don't skill or shop
 
 
 STATE = web.AppKey("brain_state", BrainState)
@@ -44,6 +46,18 @@ def _decide(st: BrainState, tick: Tick) -> str:
     return entry.command.encode(entry.token)
 
 
+def _instant_line(st: BrainState, tick: Tick) -> str:
+    """Skilling and shopping. A mistake here must never stop the bots from moving."""
+    if st.economy is None:
+        return ""
+    try:
+        action = st.economy.decide(tick)
+    except Exception:
+        log.exception("economy failed for pid %d", tick.pid)
+        return ""
+    return f"\n{tick.pid} {action}" if action else ""
+
+
 async def handle_tick(request: web.Request) -> web.Response:
     """Single-bot tick (protocol v0, kept for tools and tests)."""
     st = request.app[STATE]
@@ -58,7 +72,7 @@ async def handle_tick(request: web.Request) -> web.Response:
 async def handle_team_tick(request: web.Request) -> web.Response:
     """Batched tick for a whole team: {"team", "enc_ms", "http_ms", "bots": [tick, ...]}.
 
-    Reply: one `<pid> <token> <kind> [args]` line per bot.
+    Reply: one `<pid> <token> <kind> [args]` line per bot, plus `<pid> <token> do ...` lines.
     """
     st = request.app[STATE]
     try:
@@ -80,7 +94,7 @@ async def handle_team_tick(request: web.Request) -> web.Response:
 
     if ticks:
         st.telemetry.record_team(ticks[0].team, enc_ms, http_ms, len(ticks))
-    return web.Response(text="\n".join(f"{t.pid} {_decide(st, t)}" for t in ticks))
+    return web.Response(text="\n".join(f"{t.pid} {_decide(st, t)}{_instant_line(st, t)}" for t in ticks))
 
 
 async def handle_command(request: web.Request) -> web.Response:

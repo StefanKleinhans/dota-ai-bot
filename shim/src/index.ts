@@ -9,6 +9,7 @@ import {
   BRAIN_STALE_S,
   BRAIN_TICK_URL,
   DIRE_PICKS,
+  ECONOMY_EVERY,
   MAX_BATCH_WAIT_S,
   MEMBER_ACTIVE_S,
   RADIANT_PICKS,
@@ -16,6 +17,7 @@ import {
   SEND_INTERVAL_S,
   STATUS_LOG_INTERVAL_S,
 } from "./config";
+import { economyObs, runInstant } from "./economy";
 import { fallbackThink } from "./fallback";
 import { encodeJson, type JsonValue } from "./json";
 import { observe } from "./observe";
@@ -93,6 +95,7 @@ function thinkBody(bot: Unit, pid: number, st: BotState, now: number): void {
       print(`[shim] pid=${pid} brain reachable again, leaving fallback`);
     }
     execute(bot, st);
+    executeInstant(bot, st);
   } else {
     if (!st.usingFallback) {
       st.usingFallback = true;
@@ -127,6 +130,9 @@ function buildSnapshot(bot: Unit, st: BotState, slot: number): JsonValue {
   const loc = bot.GetLocation();
   const snap: JsonValue = {
     obs: observe(bot, slot),
+    eco: (slot + bot.GetPlayerID()) % ECONOMY_EVERY === 0 ? economyObs(bot) : undefined,
+    inst: st.instantToken,
+    inst_res: st.instantResult,
     think_ms_max: round2(st.thinkMsMax),
     think_ms_avg: round2(st.thinkCount > 0 ? st.thinkMsSum / st.thinkCount : 0),
     snap_ms: round2(st.lastSnapMs),
@@ -201,6 +207,7 @@ function sendBatch(now: number): void {
     for (const c of reply.commands) {
       getState(c.pid).pending = c.command; // executed in that bot's next Think
     }
+    for (const c of reply.instants) getState(c.pid).pendingInstant = c.command;
   });
   // Send() itself is async in the engine; this times encoding and request setup.
   const tHttp = RealTime();
@@ -223,6 +230,15 @@ function execute(bot: Unit, st: BotState): void {
   } else if (cmd.kind === "attack") {
     attack(bot, cmd.target);
   }
+}
+
+function executeInstant(bot: Unit, st: BotState): void {
+  const cmd = st.pendingInstant;
+  if (cmd === undefined) return;
+  st.pendingInstant = undefined;
+  if (cmd.token === st.instantToken) return;
+  st.instantToken = cmd.token;
+  st.instantResult = runInstant(bot, cmd);
 }
 
 function attack(bot: Unit, target: number): void {

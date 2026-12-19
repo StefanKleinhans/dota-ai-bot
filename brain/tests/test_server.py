@@ -108,3 +108,19 @@ async def test_laning_policy_attacks_through_team_tick(aiohttp_client):
     bot = {**TICK, "x": -800, "y": -800, "hp": 600, "hp_max": 600, "dota_time": 60,
            "obs": {"self": {"range": 550, "dmg": 50, "ms": 300}, "ec": [creep]}}
     assert await post_team(client, {"team": 2, "bots": [bot]}) == (200, "0 l:1 attack 42")
+
+
+async def test_team_reply_includes_immediate_actions(aiohttp_client):
+    from brain.economy import EconomyManager
+
+    book = CommandBook(boot_id="b")
+    state = BrainState(book=book, economy=EconomyManager("b"))
+    client = await aiohttp_client(create_app(state))
+    bot = {"pid": 1, "x": 0, "y": 0, "hero": "npc_dota_hero_lion", "obs": {"self": {"lvl": 1, "gold": 600}},
+           "eco": {"pts": 1, "ab": [{"n": "lion_impale", "l": 0, "up": True, "req": 1}], "it": {}}}
+    broken = {**bot, "pid": 2, "eco": {"ab": [{"oops": 1}]}}
+    r = await client.post("/team_tick", json={"team": 2, "bots": [bot, broken]})
+    # a bad economy block costs that bot its shopping, not its orders
+    assert (await r.text()).splitlines() == ["1 b:0 noop", "1 b:i1 do level lion_impale", "2 b:0 noop"]
+    last = (await (await client.get("/state")).json())["bots"]["1"]
+    assert last["eco"]["pts"] == 1

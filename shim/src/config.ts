@@ -12,6 +12,9 @@ export const REQUEST_TIMEOUT_S = 1.0;
 /** With no good reply for this long, the bot switches to its built-in fallback. */
 export const BRAIN_STALE_S = 1.5;
 
+/** Abilities, items and courier are sent with every n-th tick of a bot. */
+export const ECONOMY_EVERY = 4;
+
 /** Fallback: retreat to the ancient below this health fraction. */
 export const RETREAT_HP_RATIO = 0.35;
 /** Fallback: minimum seconds between repeated fallback orders. */

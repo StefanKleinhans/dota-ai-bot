@@ -35,6 +35,8 @@ Each bot snapshot:
 | `executed` | string | token of the last command this bot executed |
 | `fallback` | bool | true while the bot runs its offline fallback |
 | `obs` | object | what the bot sees (below) |
+| `eco` | object | abilities, items and courier (below); only in every fourth snapshot |
+| `inst`, `inst_res` | string | token of the last immediate action, and `ok` or why it failed |
 | `think_ms_max`, `think_ms_avg` | number | `Think` duration since the previous snapshot (`RealTime()`) |
 | `snap_ms` | number | time the previous snapshot took to build |
 
@@ -61,6 +63,11 @@ Units also carry attack details, each left out if the game doesn't provide it:
 Each unit is `{id, n, x, y, hp, hpm}` (`id` is handed out by the shim, per team), and heroes also carry `pid`. An empty list (including
 `bots`) may arrive as `[]` or `{}`, because empty Lua tables are ambiguous.
 
+`eco`: `pts` unspent skill points; `ab` abilities and talents as `[{n: name, l: level, up: can be
+upgraded, req: hero level needed}]`; `it` items as `[{s: slot, n: name}]` (0-5 main, 6-8 backpack,
+9-14 stash, 15 teleport scroll, 16 neutral); `shard` has Aghanim's Shard; `home` distance to the
+fountain; `cour` the bot's courier: `{st: state, secret: distance to the secret shop, it: items}`.
+
 ## Response (brain → shim)
 
 `text/plain`, one line per bot: `<pid> <token> <kind> [args...]`
@@ -71,6 +78,19 @@ Each unit is `{id, n, x, y, hp, hpm}` (`id` is handed out by the shim, per team)
 | `stop` | – | `Action_ClearActions(true)` |
 | `move` | `<x> <y>` | `Action_MoveToLocation(Vector(x, y, 0))` |
 | `attack` | `<unit id>` | `Action_AttackUnit(unit, true)`: one attack; ignored if the unit is gone |
+
+A bot can also get one **immediate action** per reply, on its own line. It runs next to the main
+command without interrupting it: `<pid> <token> do <verb> <args>`.
+
+| verb | args | effect |
+|---|---|---|
+| `level` | `<ability>` | spend a skill point |
+| `buy` / `cbuy` | `<item>` | buy as the hero / as the courier (at the secret shop) |
+| `courier` | `deliver`, `transfer`, `secret` or `return` | fetch from the stash and deliver / deliver what it carries / go to the secret shop / go home |
+| `sell` | `<slot>` | sell the item in a slot |
+| `swap` | `<slot> <slot>` | swap two items |
+
+Immediate actions have their own tokens. The brain repeats one until `inst` shows it ran.
 
 `token` is opaque (`<bootId>:<seq>`). A bot only executes a command when its token
 differs from the last one it executed. The brain repeats each bot's current command

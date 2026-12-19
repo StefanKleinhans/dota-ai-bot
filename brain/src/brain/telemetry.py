@@ -31,6 +31,9 @@ class Tick:
     think_ms_max: float = 0.0
     think_ms_avg: float = 0.0
     snap_ms: float = 0.0
+    eco: dict[str, Any] | None = None  # abilities, items, courier: every few ticks, see economy.py
+    instant_token: str = ""  # last immediate action the bot ran, and how it went
+    instant_result: str = ""
 
     @classmethod
     def from_json(cls, d: Any) -> Tick:
@@ -57,6 +60,9 @@ class Tick:
                 think_ms_max=float(d.get("think_ms_max", 0.0)),
                 think_ms_avg=float(d.get("think_ms_avg", 0.0)),
                 snap_ms=float(d.get("snap_ms", 0.0)),
+                eco=d.get("eco") if isinstance(d.get("eco"), dict) else None,
+                instant_token=str(d.get("inst", "")),
+                instant_result=str(d.get("inst_res", "")),
             )
         except KeyError as e:
             raise ValueError(f"tick missing field {e}") from None
@@ -81,6 +87,7 @@ def _percentile(sorted_vals: list[float], q: float) -> float:
 
 class Telemetry:
     def __init__(self, window: int = 256) -> None:
+        self._eco: dict[int, dict[str, Any]] = {}
         self._last: dict[int, tuple[float, Tick]] = {}
         self._rtts: dict[int, deque[float]] = {}
         self._think_max: dict[int, deque[float]] = {}
@@ -98,6 +105,8 @@ class Telemetry:
 
     def record(self, tick: Tick) -> None:
         self._last[tick.pid] = (time.monotonic(), tick)
+        if tick.eco is not None:
+            self._eco[tick.pid] = tick.eco
         self._counts[tick.pid] = self._counts.get(tick.pid, 0) + 1
         if tick.rtt_ms > 0:
             self._push(self._rtts, tick.pid, tick.rtt_ms)
@@ -161,5 +170,6 @@ class Telemetry:
                     "last_hits": tick.obs.me.last_hits,
                     "sees": tick.obs.counts(),
                 },
+                "eco": self._eco.get(pid),
             }
         return out

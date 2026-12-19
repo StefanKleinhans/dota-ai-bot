@@ -1,5 +1,5 @@
 import type { JsonValue } from "./json";
-import type { Command } from "./protocol";
+import type { Command, InstantCommand } from "./protocol";
 
 /**
  * Per-bot state. All bots of a team share one Lua VM (and so this module), so state
@@ -9,6 +9,10 @@ import type { Command } from "./protocol";
 export interface BotState {
   executedToken: string;
   pending: Command | undefined;
+  pendingInstant: InstantCommand | undefined;
+  /** Last immediate action run, and how it went. Reported back to the brain. */
+  instantToken: string;
+  instantResult: string;
   usingFallback: boolean;
   lastFallbackOrderAt: number;
   lastLogAt: number;
@@ -49,6 +53,9 @@ export function getState(pid: number): BotState {
     st = {
       executedToken: "",
       pending: undefined,
+      pendingInstant: undefined,
+      instantToken: "",
+      instantResult: "",
       usingFallback: false,
       lastFallbackOrderAt: -1000,
       lastLogAt: -1000,
