@@ -139,9 +139,18 @@ def test_lane_partner_may_finish_a_creep_once_the_hit_has_landed():
 
 def test_retreats_until_healed_then_returns():
     pol, home = LaningPolicy(), Command.move(*FOUNTAIN[2])
-    assert pol.decide(tick(hp=150)) == home
-    assert pol.decide(tick(t=61, hp=300)) is None  # still hurt: keeps walking home
+    first = pol.decide(tick(hp=150))  # along the lane to our tower first
+    assert dist((first.x, first.y), (-700, -700)) > 500 and dist((first.x, first.y), POST[(2, "mid")]) < 600
+    x, y = -2000, -1800  # past the tower
+    assert pol.decide(tick(t=64, x=x, y=y, hp=150)) == home
+    assert pol.decide(tick(t=65, x=x, y=y, hp=300)) is None  # still hurt: keeps walking home
     assert pol.decide(tick(t=80, hp=550)) == Command.move(*POST[(2, "mid")])
+
+
+def test_flees_along_the_side_lane_not_through_the_river():
+    """Recorded live: Witch Doctor ran south past Monkey King instead of back along the top lane."""
+    cmd = LaningPolicy().decide(tick(pid=9, team=3, x=-5747, y=5308, hp=100))
+    assert cmd.x > -5600 and cmd.y > 5308
 
 
 def test_leaves_tower_range_and_never_chases_into_it():

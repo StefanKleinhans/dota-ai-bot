@@ -126,6 +126,25 @@ def test_backs_off_when_losing_then_returns():
     assert back.kind is Kind.MOVE and back.x > -1000
 
 
+def test_stays_back_while_a_much_stronger_hero_is_close():
+    """Recorded live: Dragon Knight walked back next to Monkey King 2 s after the last hit."""
+    pol = LaningPolicy()
+    strong = {"hp": 1060, "dmg": 110, "spa": 1.2}
+    assert pol.decide(tick(me={**RANGED, "byHero": True}, ac=OURS, eh=[hero(**strong)])).x < -1000
+    for t in (61, 62, 63, 64):  # not hit again, but they're still here
+        cmd = pol.decide(tick(t=t, x=-1100, y=-950, ac=OURS, eh=[hero(x=-700, y=-600, **strong)]))
+        assert cmd is None or cmd.x < -1100
+    back = pol.decide(tick(t=66.5, x=-1100, y=-950, ac=OURS, eh=[hero(x=300, y=300, **strong)]))
+    assert back.kind is Kind.MOVE and back.x > -1000
+
+
+def test_keeps_its_distance_from_a_much_stronger_hero():
+    strong = hero(x=-400, y=-400, hp=1060, dmg=110, spa=1.2)
+    assert LaningPolicy().decide(tick(ac=OURS, eh=[strong])).x < -1000
+    far = {**hero(x=100, y=100, hp=1060, dmg=110, spa=1.2)}
+    assert LaningPolicy().decide(tick(ac=OURS, eh=[far])).x > -1000
+
+
 def test_holds_its_ground_when_winning():
     assert LaningPolicy().decide(tick(me={**RANGED, "byHero": True}, ac=OURS, eh=[hero(hp=200)])) == Command.attack(70)
 

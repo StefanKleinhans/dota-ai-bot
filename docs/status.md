@@ -11,36 +11,45 @@
   stay the same between ticks, and the attack stats (attack point, projectile speed,
   attack interval, last hits) arrive.
 - Bots return to their lane after respawning, and fogged enemies no longer show up at (0, 0).
-- Basic laning: bots follow the wave, last-hit, stay out of tower range and go home when
-  hurt. The first version had 81 last hits at 4:25, all nine bots together.
-- Hits land within about 0.1 s of when the policy predicts.
+- Laning: bots follow the wave, last-hit, stay out of tower range and go home when hurt.
+- `GetAttackTarget`, `GetLastAttackTime` and the other attack calls work on creeps.
+  "Last attack time" marks the hit, not the start of the swing.
+- Predicting each creep hit works: health one second ahead is off by 3.3 HP on average
+  (6.9 with the old estimate from recent damage), over about 2,100 samples.
+- Bots trade with heroes and back off from fights they'd lose.
 
-## Laning: changed during the 2026-12-19 match
-- Standing spots follow the recorded lane paths, so they're right where the side lanes turn
-  (Witch Doctor got boxed in between both waves there).
-- Bots walk into reach of a creep that will die soon. Dead creeps are no longer attacked.
-- A bot stays near a creep its lane partner is attacking, and backs up that attack if no
-  other creep is low. Before this, Wraith King never attacked in 95 s; after it he made
-  13 attempts in 80 s.
-- Last-hit timing was set from 118 recorded creep deaths.
+## Last hits (2026-12-19, side lanes only)
+Share of low-health creeps that died near a lane's bots and that those bots last-hit. Mid is
+left out because Viper faces the human player there.
 
-These fixed specific mistakes, but the overall last-hit rate has **not** measurably improved:
-24 last hits in 80 s with all changes, against 23-32 per 75-85 s before them. The windows are
-short and the conditions differed, so this doesn't show a small gain or loss either way.
+| version | last hits |
+|---|---|
+| first version (first 5 min of match 1) | 78 of 115 (68%) |
+| mid-match fixes (from 7:40 in match 1) | 22 of 39 (56%) |
+| creep hit prediction (1:20 to 5:15 in match 2) | 65 of 89 (73%) |
+
+The samples are small and from different stages of a match, so treat 68% against 73% as
+"probably a bit better", not as a measured gain.
+
+## Changed at the end of match 2
+- Seen working once: bots stay away while a much stronger hero is close. Before, Dragon
+  Knight walked back next to Monkey King 2 s after the last hit.
+- Not tried in game: hurt bots run along their lane to the tower before turning home.
 
 ## Known limits
-- Most missed last hits are creeps that die before our hit lands. The policy only sees
-  health, so it can't tell which creep is about to be hit next.
-- Bots don't respond to enemy heroes, use abilities, deny, or buy items with our own logic.
-  Every death in the recordings had the human player close by shortly before.
+- Bots don't spend gold: 2,500-4,200 unspent each at 7:00.
+- Bots don't use abilities, deny or help each other in fights. It isn't checked whether they
+  spend their skill points.
+- Fight odds count only health and normal attacks, not spells or items.
+- The bot that sends the team's batch has a `Think` of 2.4-2.9 ms at p95 (4.4 ms at most),
+  because ticks are larger now. Watch this when adding more data.
 - The world-state launch options don't work on the normal client, so bots report their
   own observations. Those launch options can be removed.
 - Bots only see 1600 units around themselves.
 
 ## Next
-- Report creep attack targets and incoming projectiles from the shim (needs a new match),
-  and use them to time last hits.
-- React to enemy heroes: back off when being hit, trade when it's favourable.
+- Buy items and spend skill points, with builds per hero.
+- Use abilities.
 
 ## Starting a test match
 1. Run the brain: `python -m brain --policy laning --no-worldstate` (in `brain/`, venv active).

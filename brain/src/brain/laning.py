@@ -2,10 +2,10 @@
 
 Each tick a bot does the first of these that applies:
   1. dead: forget everything (it starts fresh after respawning)
-  2. hurt: walk home and stay there until healed
+  2. hurt: walk home (along the lane first) and stay there until healed
   3. too close to an enemy tower: step out of its range
   4. attack in progress: let it finish (a new order would cancel the wind-up)
-  5. an enemy hero is hitting us and we'd lose the fight: back off along the lane
+  5. we'd lose to an enemy hero who is hitting us or too close: back off along the lane
   6. a creep will be killable when our hit lands: attack it
   7. an enemy hero is in reach and we'd win the trade: hit them
   8. otherwise stand behind our own creeps, or wait at our tower if there are none
@@ -77,6 +77,9 @@ FIGHT_RADIUS = 1100.0  # heroes this close take part in a fight
 BACK_OFF_ODDS = 0.9  # fight odds (see combat.fight_odds) below which we give way when hit
 HURT_BACK_OFF_ODDS = 1.5  # the same, when below half health
 TRADE_ODDS = 1.1  # needed to start hitting an enemy hero
+THREAT_ODDS = 0.5  # below this, don't even stand near an enemy hero
+THREAT_RADIUS = 450.0  # start backing off from such a hero at this distance (or their range)...
+CLEAR_RADIUS = 900.0  # ...and don't come back until they're this far away
 BACK_OFF_S = 2.0
 BACK_OFF_DISTANCE = 600.0
 KILL_HITS = 3.0  # chase an enemy hero with this many of our hits left
@@ -209,7 +212,7 @@ class LaningPolicy:
         elif hp >= RETURN_HP:
             bot.retreating = False
         if bot.retreating:
-            return self._move(bot, tick, FOUNTAIN[tick.team])
+            return self._move(bot, tick, self._way_home(tick))
 
         for tower in tick.obs.enemy_towers:
             if dist(me, pos(tower)) < TOWER_DANGER:
@@ -226,7 +229,7 @@ class LaningPolicy:
 
         if tick.obs.me.hit_by_creep:
             bot.creeps_on_us_until = now + BACK_OFF_S
-        if tick.obs.me.hit_by_hero and self._odds(tick) < (HURT_BACK_OFF_ODDS if hp < 0.5 else BACK_OFF_ODDS):
+        if self._should_back_off(tick, hp, now < bot.back_off_until):
             bot.back_off_until = now + BACK_OFF_S
         if now < bot.back_off_until:
             return self._move(bot, tick, self._back_off(tick))
@@ -244,6 +247,27 @@ class LaningPolicy:
         allies = [a for a in tick.obs.ally_heroes if a.hp > 0 and dist(pos(a), me) < FIGHT_RADIUS]
         enemies = [e for e in self._heroes(tick) if dist(pos(e), me) < FIGHT_RADIUS]
         return fight_odds(tick.hp, tick.obs.me, allies, enemies)
+
+    def _should_back_off(self, tick: Tick, hp: float, backing_off: bool) -> bool:
+        odds = self._odds(tick)
+        if tick.obs.me.hit_by_hero and odds < (HURT_BACK_OFF_ODDS if hp < 0.5 else BACK_OFF_ODDS):
+            return True
+        if odds >= THREAT_ODDS:
+            return False
+        return any(
+            dist(pos(tick), pos(h)) < (CLEAR_RADIUS if backing_off else max(THREAT_RADIUS, (h.attack_range or 0) + HULL))
+            for h in self._heroes(tick)
+        )
+
+    @staticmethod
+    def _way_home(tick: Tick) -> Point:
+        """Along the lane to our tower, then the fountain. The direct route from a side lane
+        leads through the river, past the enemy."""
+        lane = lane_of(tick.pid)
+        path = LANE_PATHS[(tick.team, lane)]
+        here, post = path.progress(pos(tick)), path.progress(POST[(tick.team, lane)])
+        on_lane = dist(path.at(here), pos(tick)) < 1500
+        return path.at(max(here - 800, post - 100)) if on_lane and here > post else FOUNTAIN[tick.team]
 
     @staticmethod
     def _back_off(tick: Tick) -> Point:
