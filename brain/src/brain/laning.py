@@ -180,6 +180,8 @@ class _Bot:
     creeps_on_us_until: float = -1e9
     casting_until: float = -1e9
     healing_until: float = -1e9  # drinking a Healing Salve
+    spin_until: float = -1e9  # spinning: free to walk, can't attack
+    spin_flee: bool = False
 
 
 @dataclass
@@ -242,12 +244,18 @@ class LaningPolicy:
         if self._should_back_off(tick, hp, now < bot.back_off_until):
             bot.back_off_until = now + BACK_OFF_S
 
+        if now < bot.spin_until:
+            # The game calls a spin "using an ability" too, but the hero can and should walk:
+            # after the enemy, or away (seen live: Juggernaut spun on the spot for 5 s).
+            return self._move(bot, tick, self._spin_to(tick, bot))
         if tick.obs.me.casting or now < bot.casting_until:
             return None
         swinging = bot.target is not None and now < bot.launch_at
         cast = None if swinging else self._casting.decide(tick, self._situation(tick, bot))
         if cast is not None:
             bot.casting_until = now + cast.busy_s
+            if cast.spin_s:
+                bot.spin_until, bot.spin_flee = now + cast.spin_s, cast.flee
             log.info(
                 "pid=%d %s t=%.1f hp=%.0f%% mana=%.0f: %s",
                 tick.pid, tick.hero.removeprefix("npc_dota_hero_"), now, hp * 100, tick.mana, cast.command.encode("").strip(),
@@ -299,6 +307,12 @@ class LaningPolicy:
         allies = [a for a in tick.obs.ally_heroes if a.hp > 0 and dist(pos(a), me) < FIGHT_RADIUS]
         enemies = [e for e in self._heroes(tick) if dist(pos(e), me) < FIGHT_RADIUS]
         return fight_odds(tick.hp, tick.obs.me, allies, enemies)
+
+    def _spin_to(self, tick: Tick, bot: _Bot) -> Point:
+        heroes = self._heroes(tick)
+        if bot.spin_flee or bot.retreating or not heroes:
+            return self._way_home(tick) if bot.retreating else self._back_off(tick)
+        return pos(min(heroes, key=lambda h: dist(pos(tick), pos(h))))
 
     def _can_drink(self, tick: Tick) -> bool:
         me = tick.obs.me

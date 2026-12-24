@@ -207,3 +207,27 @@ def test_hits_back_when_harassed_and_even():
     even = foe(x=-700 + 470, y=-700 + 420, hp=700, dmg=60, spa=1.6)  # about 630 away
     assert decide([], hp=700, me={"byHero": True, "dmg": 60, "spa": 1.5}, eh=[even]) == Command.attack(70)
     assert decide([], hp=700, me={"dmg": 60, "spa": 1.5}, eh=[even]).kind is Kind.MOVE  # not without being hit
+
+
+FURY = ("juggernaut_blade_fury", 2)
+JUGG = {"range": 150, "dmg": 60, "spa": 1.4}
+
+
+def test_walks_after_the_enemy_while_spinning():
+    """Seen live: Juggernaut spun on the spot for 5 s because the game said he was busy."""
+    pol = LaningPolicy()
+    start = tick([FURY], x=-400, y=-400, me={**JUGG, "byHero": True}, eh=[foe(x=-250, y=-300, hp=400)])
+    assert pol.decide(start) == Command.cast("juggernaut_blade_fury")
+    cmd = pol.decide(tick([], t=100.5, x=-400, y=-400, me={**JUGG, "casting": True}, eh=[foe(x=-150, y=-200, hp=380)]))
+    assert cmd == Command.move(-150, -200)
+    # it ends after 5 s
+    cmd = pol.decide(tick([], t=105.5, x=-150, y=-200, me=JUGG, eh=[foe(x=-120, y=-180, hp=200)]))
+    assert cmd is None or cmd.kind is not Kind.MOVE or (cmd.x, cmd.y) != (-120, -180)
+
+
+def test_runs_while_spinning_to_escape():
+    pol = LaningPolicy()
+    danger = {"me": {**JUGG, "byHero": True}, "hp": 200, "eh": [foe(x=-500, y=-500, hp=900, hpm=900, dmg=150)]}
+    assert pol.decide(tick([FURY], **danger)) == Command.cast("juggernaut_blade_fury")
+    cmd = pol.decide(tick([], t=100.5, **{**danger, "me": {**JUGG, "casting": True}}))
+    assert cmd.kind is Kind.MOVE and dist((cmd.x, cmd.y), FOUNTAIN[2]) < dist((-700, -700), FOUNTAIN[2])

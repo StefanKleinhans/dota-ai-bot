@@ -35,6 +35,7 @@ HARASS_MANA = 0.7
 FIGHT_MANA = 0.2
 TP = "item_tpscroll"
 TP_DISTANCE = 5500.0
+SPIN_S = 5.0  # Blade Fury and the like
 
 
 @dataclass
@@ -62,6 +63,8 @@ class _Seen:
 class Cast:
     command: Command
     busy_s: float  # how long not to give other orders
+    spin_s: float = 0.0  # a spin that keeps us free to move: walk while it lasts
+    flee: bool = False  # cast to get away
 
 
 @dataclass
@@ -162,7 +165,7 @@ class Casting:
                 if not s.channel and "s" not in pursuer.status and not self._stun_pending(tick, pursuer) and self._reaches(tick, s, lv, pursuer):
                     return self._cast(tick, s, lv, pursuer)
             for s, lv in self._of(spells, Use.SPIN):
-                return self._cast(tick, s, lv, None)
+                return self._spin(tick, s, lv, flee=True)
         if hurt:
             if "item_blink" in items:
                 return self._item(tick, "item_blink", point=_toward((tick.x, tick.y), at.home, BLINK_RANGE))
@@ -225,7 +228,7 @@ class Casting:
                     return self._cast(tick, s, lv, target)
         for s, lv in self._of(spells, Use.SPIN):
             if _dist(tick, target) < 250:
-                return self._cast(tick, s, lv, None)
+                return self._spin(tick, s, lv, flee=False)
         if big and at.odds >= 1.1:
             for s, lv in self._of(spells, Use.FIGHT_ULT):
                 if self._reaches(tick, s, lv, target) and (s.channel or self._neighbours(tick, target) >= 1):
@@ -300,6 +303,10 @@ class Casting:
         if point is not None:
             return Cast(Command.cast(s.name, x=_clamp(point[0]), y=_clamp(point[1])), busy)
         return Cast(Command.cast(s.name), busy)
+
+    def _spin(self, tick: Tick, s: Spell, level: int, flee: bool) -> Cast:
+        cast = self._cast(tick, s, level, None)
+        return Cast(cast.command, cast.busy_s, spin_s=SPIN_S, flee=flee)
 
     def _lead(self, tick: Tick, s: Spell, level: int, h: UnitObs) -> Point:
         """Where `h` will be when the spell lands, within casting range."""
