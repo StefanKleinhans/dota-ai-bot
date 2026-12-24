@@ -231,3 +231,23 @@ def test_runs_while_spinning_to_escape():
     assert pol.decide(tick([FURY], **danger)) == Command.cast("juggernaut_blade_fury")
     cmd = pol.decide(tick([], t=100.5, **{**danger, "me": {**JUGG, "casting": True}}))
     assert cmd.kind is Kind.MOVE and dist((cmd.x, cmd.y), FOUNTAIN[2]) < dist((-700, -700), FOUNTAIN[2])
+
+
+def test_no_salve_or_teleport_right_after_an_enemy_vanishes_nearby():
+    pol = LaningPolicy()
+    pol.decide(tick([], t=99.5, hp=500, eh=[foe(x=-400, y=-400, hp=600, dmg=100)]))
+    gone = pol.decide(tick([SALVE], t=100, hp=200))  # Clinkz went invisible
+    assert gone is None or gone.name != "item_flask"
+    assert pol.decide(tick([SALVE], t=104.5, hp=200)) == Command.cast("item_flask", target=5)
+
+    pol = LaningPolicy()
+    home = {"pid": 1, "x": 5500, "y": -5700}
+    pol.decide(tick([], t=99.5, hp=150, eh=[foe(x=5800, y=-5600, hp=600, dmg=100)], **home))
+    cmd = pol.decide(tick([("item_tpscroll", 1)], t=100, hp=150, **home))
+    assert cmd is None or cmd.name != "item_tpscroll"
+
+
+def test_a_hero_seen_far_away_does_not_count():
+    pol = LaningPolicy()
+    pol.decide(tick([], t=99.5, hp=500, eh=[foe(x=1500, y=1500, hp=600)]))
+    assert pol.decide(tick([SALVE], t=100, hp=200)) == Command.cast("item_flask", target=5)

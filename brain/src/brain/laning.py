@@ -231,8 +231,9 @@ class LaningPolicy:
         if me_stats.hit_by_hero or me_stats.hit_by_tower:
             bot.healing_until = -1e9  # that ended the salve
         healing = now < bot.healing_until
-        if hp < DRINK_HP and not healing and not bot.retreating and self._can_drink(tick) and not me_stats.casting:
+        if hp < DRINK_HP and not healing and self._can_drink(tick) and not me_stats.casting:
             bot.healing_until = now + SALVE_S
+            bot.retreating = False  # it can heal here instead of walking home
             bot.back_off_until = now + SALVE_S  # stay out of harm's way while it works
             bot.target = bot.move_target = None
             log.info("pid=%d %s t=%.1f hp=%.0f%%: drinks a Healing Salve", tick.pid, tick.hero.removeprefix("npc_dota_hero_"), now, hp * 100)
@@ -318,6 +319,8 @@ class LaningPolicy:
         me = tick.obs.me
         if me.id is None or not any(n == SALVE for n, _ in me.ready) or me.hit_by_hero or me.hit_by_tower:
             return False
+        if self._casting.vanished_near(tick):
+            return False  # seen live: Juggernaut drank next to an invisible Clinkz and died
         return all(dist(pos(tick), pos(h)) > SALVE_SAFE for h in self._heroes(tick))
 
     def _should_back_off(self, tick: Tick, hp: float, backing_off: bool) -> bool:

@@ -36,6 +36,9 @@ FIGHT_MANA = 0.2
 TP = "item_tpscroll"
 TP_DISTANCE = 5500.0
 SPIN_S = 5.0  # Blade Fury and the like
+# An enemy hero who vanished this close, this recently, may be invisible right next to us.
+VANISHED_RADIUS = 1000.0
+VANISHED_S = 4.0
 
 
 @dataclass
@@ -81,6 +84,15 @@ class Casting:
             elif tick.dota_time - old.t > 0.1:
                 dt = tick.dota_time - old.t
                 self._seen[(tick.team, h.id)] = _Seen(tick.dota_time, h.x, h.y, (h.x - old.x) / dt, (h.y - old.y) / dt)
+
+    def vanished_near(self, tick: Tick, radius: float = VANISHED_RADIUS, within_s: float = VANISHED_S) -> bool:
+        """An enemy hero we can't see now was close a moment ago (invisibility, or fog)."""
+        visible = {h.id for h in tick.obs.enemy_heroes if h.hp > 0}
+        return any(
+            team == tick.team and hid not in visible and 0 < tick.dota_time - s.t <= within_s
+            and math.dist((s.x, s.y), (tick.x, tick.y)) < radius
+            for (team, hid), s in self._seen.items()
+        )
 
     def decide(self, tick: Tick, at: Situation) -> Cast | None:
         me = tick.obs.me
@@ -252,7 +264,7 @@ class Casting:
         missing_mana = tick.mana_max - tick.mana
         if "item_arcane_boots" in items and missing_mana > 200:
             return self._item(tick, "item_arcane_boots")
-        safe = not enemies and not tick.obs.me.hit_by_hero
+        safe = not enemies and not tick.obs.me.hit_by_hero and not self.vanished_near(tick)
         if safe and tick.hp < 0.6 * tick.hp_max and math.dist((tick.x, tick.y), at.home) > 2500:
             for s, lv in self._of(spells, Use.HEAL):
                 return self._cast(tick, s, lv, None, point=(tick.x, tick.y))
