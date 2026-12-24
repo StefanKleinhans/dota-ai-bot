@@ -1,5 +1,5 @@
 {
-"game": {"version": "7045", "date": "Dec 18 2026"},
+"game": {"version": "7052", "date": "Dec 23 2026"},
 "items": {
   "item_abyssal_blade": {"cost": 6150, "parts": ["item_basher", "item_dragon_lance", "item_recipe_abyssal_blade"]},
   "item_aegis": {"cost": 0, "buyable": false},
