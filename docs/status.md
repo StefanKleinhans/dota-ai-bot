@@ -51,15 +51,21 @@ The samples are small and from different stages of a match, so treat 68% against
   Knight walked back next to Monkey King 2 s after the last hit.
 - Not tried in game: hurt bots run along their lane to the tower before turning home.
 
-## Abilities and active items (not tried in game yet)
+## Abilities and active items (match 4, 2026-12-24, Turbo)
+- Bots cast all through the match: 32 different spells and items, about 470 casts, no errors.
+  Stuns, nukes, Warcry and God's Strength, Frost Shield, Chain Frost, Blink, Glimmer Cape,
+  Mask of Madness, Magic Wand and teleports were all seen.
 - Every ability is sorted by purpose from the game data (`brain/spells.py`); 112 of 128 heroes
   have at least one the bots can use. Toggles, most channelled spells and the ones listed as
   SKIP need their own logic.
-- `brain/casting.py` decides: interrupt, kill, survive, protect an ally, fight, harass, upkeep.
-- Items used: Blink, Glimmer Cape, Black King Bar, Satanic, Manta, Shiva's, Mask of Madness,
-  Phase and Arcane Boots, Magic Stick/Wand, teleport scrolls (which are also bought).
-- The JSON encoder is about 11 times faster in the test VM (42.6 -> 3.7 ms for a team batch
-  there). Check the batch sender's `Think` time in game.
+- The faster JSON encoder brought the batch sender's `Think` from 3.4-3.9 ms down to 0.2-2 ms
+  at p95 (3.7 ms at most).
+- Fixed during the match: Juggernaut stood still while spinning; Viper never stepped in to
+  hit a Clinkz it out-traded; bots teleported home instead of using a Healing Salve, and drank
+  one next to an invisible hero; teleports got cancelled by the next order.
+- Open: Witch Doctor had already spent his stun when ganked; supports should keep one for
+  defence. Death Ward is only used in fights the bot expects to win. Healing Salves are often
+  out of stock, so Tangos or Clarity may be needed as a backup.
 
 ## Known limits
 - Bots don't deny, leave their lane to help others, or buy wards and healing items.

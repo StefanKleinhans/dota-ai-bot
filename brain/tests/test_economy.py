@@ -281,6 +281,21 @@ def test_never_asks_for_attribute_bonuses():
     assert EconomyManager("b").decide(replace(t, eco=only)) is None
 
 
+def test_waits_longer_after_out_of_stock():
+    game, eco = FakeGame(LION, gold=2000), EconomyManager("b")
+    game.points, game.t = 0, 200
+    assert eco.decide(game.tick()).endswith("buy item_flask")
+    game.token, game.result = "b:i1", "purchase failed: 82"
+    for dt in (1, 30, 59):
+        game.t = 200 + dt
+        line = eco.decide(game.tick())
+        assert line is None or not line.endswith("item_flask")
+        if line:
+            game.token, game.result = line.split()[0], "ok"
+    game.t = 262
+    assert eco.decide(game.tick()).endswith("buy item_flask")
+
+
 def test_tries_another_skill_when_one_does_not_take():
     game, eco = FakeGame(LION), EconomyManager("b")
     line = eco.decide(game.tick())

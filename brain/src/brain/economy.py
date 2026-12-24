@@ -32,6 +32,8 @@ SALVE_UNTIL = 720.0
 # Not sold while laning; afterwards an unused one is just taking up space.
 CONSUMABLES = {SALVE, "item_tango", "item_clarity", "item_faerie_fire", "item_enchanted_mango"}
 SHARD = "item_aghanims_shard"
+OUT_OF_STOCK = "purchase failed: 82"
+OUT_OF_STOCK_BLOCK_S = 60.0
 ALREADY_OWNED = "purchase failed: 114"  # the answer to buying a second shard (seen live)
 
 
@@ -152,7 +154,9 @@ class EconomyManager:
             return
         if failed:
             log.warning("pid=%d %s didn't work: %s", tick.pid, action, tick.instant_result)
-            bot.blocked[arg] = tick.dota_time + BLOCK_S
+            # The shop restocks slowly (seen live: Healing Salves often sold out).
+            wait = OUT_OF_STOCK_BLOCK_S if tick.instant_result == OUT_OF_STOCK else BLOCK_S
+            bot.blocked[arg] = tick.dota_time + wait
 
     def _next(self, tick: Tick, bot: _Bot, eco: Economy) -> str | None:
         now = tick.dota_time

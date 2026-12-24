@@ -162,6 +162,13 @@ def test_teleports_to_lane_and_home():
     assert chased.kind is Kind.MOVE
 
 
+def test_waits_out_the_teleport_channel():
+    pol, home = LaningPolicy(), FOUNTAIN[2]
+    assert pol.decide(tick([("item_tpscroll", 1)], pid=1, x=home[0], y=home[1])).name == "item_tpscroll"
+    for t in (101.0, 102.0, 103.0):  # the game may not report the channel straight away
+        assert pol.decide(tick([], t=t, pid=1, x=home[0], y=home[1])) is None
+
+
 def test_a_spell_that_did_not_go_off_is_not_spammed():
     pol, nova = LaningPolicy(), [("lich_frost_nova", 3)]
     assert pol.decide(tick(nova, eh=[foe()])).kind is Kind.CAST

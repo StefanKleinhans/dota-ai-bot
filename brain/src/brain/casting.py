@@ -35,6 +35,8 @@ HARASS_MANA = 0.7
 FIGHT_MANA = 0.2
 TP = "item_tpscroll"
 TP_DISTANCE = 5500.0
+# Any order before the channel shows up would cancel it (seen live: Lina tried three times).
+TP_CHANNEL_S = 3.2
 SPIN_S = 5.0  # Blade Fury and the like
 # An enemy hero who vanished this close, this recently, may be invisible right next to us.
 VANISHED_RADIUS = 1000.0
@@ -271,10 +273,10 @@ class Casting:
         if TP in items and safe and not tick.obs.me.hit_by_creep and not tick.obs.me.hit_by_tower:
             here = (tick.x, tick.y)
             if at.retreating and math.dist(here, at.home) > TP_DISTANCE:
-                return self._item(tick, TP, point=at.home, busy=1.0)
+                return self._item(tick, TP, point=at.home, busy=TP_CHANNEL_S)
             healthy = tick.hp > 0.8 * tick.hp_max and not at.retreating
             if healthy and tick.dota_time > 60 and math.dist(here, at.home) < 2000 and math.dist(here, at.lane_post) > TP_DISTANCE:
-                return self._item(tick, TP, point=at.lane_post, busy=1.0)
+                return self._item(tick, TP, point=at.lane_post, busy=TP_CHANNEL_S)
         return None
 
     # --- helpers ----------------------------------------------------------------------
