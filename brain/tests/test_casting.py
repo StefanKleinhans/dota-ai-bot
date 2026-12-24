@@ -169,3 +169,41 @@ def test_a_spell_that_did_not_go_off_is_not_spammed():
         cmd = pol.decide(tick(nova, t=100 + 0.15 * i, eh=[foe()]))
         assert cmd is None or cmd.kind is not Kind.CAST
     assert pol.decide(tick(nova, t=102.5, eh=[foe()])).kind is Kind.CAST
+
+
+SALVE = ("item_flask", 1)
+
+
+def test_drinks_a_salve_out_of_reach_instead_of_going_home():
+    pol = LaningPolicy()
+    assert pol.decide(tick([SALVE], hp=200)) == Command.cast("item_flask", target=5)
+    # healing: stays out, doesn't head home even though still low
+    cmd = pol.decide(tick([], t=101, hp=230))
+    assert cmd is None or dist((cmd.x, cmd.y), FOUNTAIN[2]) > 3000
+
+
+def test_no_salve_while_a_hero_is_close_or_hitting():
+    near = decide([SALVE], hp=200, eh=[foe(x=-400, y=-400, dmg=150)])
+    assert near is None or near.name != "item_flask"
+    hit = decide([SALVE], hp=200, me={"byHero": True})
+    assert hit is None or hit.name != "item_flask"
+
+
+def test_hit_during_the_salve_means_going_home():
+    pol = LaningPolicy()
+    pol.decide(tick([SALVE], hp=200))
+    cmd = pol.decide(tick([], t=102, hp=180, me={"byHero": True}))
+    assert cmd.kind is Kind.MOVE and dist((cmd.x, cmd.y), FOUNTAIN[2]) < dist((-700, -700), FOUNTAIN[2]) - 500
+
+
+def test_steps_forward_to_hit_a_hero_it_clearly_beats():
+    """Seen live: Viper was ahead (odds 1.3-1.6) of a Clinkz staying at 650-1000 and never hit him."""
+    clinkz = foe(x=-700 + 600, y=-700 + 520, hp=600, dmg=55, spa=1.3)  # about 795 away
+    viper = {"dmg": 64, "spa": 1.05, "range": 575}
+    assert decide([], hp=700, me=viper, eh=[clinkz]) == Command.attack(70)
+
+
+def test_hits_back_when_harassed_and_even():
+    even = foe(x=-700 + 470, y=-700 + 420, hp=700, dmg=60, spa=1.6)  # about 630 away
+    assert decide([], hp=700, me={"byHero": True, "dmg": 60, "spa": 1.5}, eh=[even]) == Command.attack(70)
+    assert decide([], hp=700, me={"dmg": 60, "spa": 1.5}, eh=[even]).kind is Kind.MOVE  # not without being hit

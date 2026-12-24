@@ -27,6 +27,10 @@ EARLY_DONE = 2  # with this many core items finished, early items are no longer 
 SMALL_DONE = 4
 SMALL_ITEM = 1000
 TP = "item_tpscroll"
+SALVE = "item_flask"
+SALVE_UNTIL = 720.0
+# Not sold while laning; afterwards an unused one is just taking up space.
+CONSUMABLES = {SALVE, "item_tango", "item_clarity", "item_faerie_fire", "item_enchanted_mango"}
 SHARD = "item_aghanims_shard"
 ALREADY_OWNED = "purchase failed: 114"  # the answer to buying a second shard (seen live)
 
@@ -158,7 +162,7 @@ class EconomyManager:
             self._learn(tick, bot, eco, build)
             or self._shop(tick, bot, eco, build)
             or self._courier(tick, bot, eco)
-            or self._tidy(eco, build)
+            or self._tidy(eco, build, laning=now < SALVE_UNTIL)
         )
 
     # --- skill points -----------------------------------------------------------------
@@ -193,6 +197,9 @@ class EconomyManager:
 
     def _shop(self, tick: Tick, bot: _Bot, eco: Economy, build: Build) -> str | None:
         everything = [*eco.items.values(), *eco.courier_items]
+        # One Healing Salve while laning, so a bit of harass doesn't mean walking home.
+        if SALVE not in everything and SALVE not in bot.blocked and tick.dota_time < SALVE_UNTIL and tick.obs.me.gold >= cost(SALVE):
+            return f"buy {SALVE}"
         if TP not in everything and TP not in bot.blocked and tick.dota_time > 120 and tick.obs.me.gold >= cost(TP):
             return f"buy {TP}"
         # Skip a goal whose parts can't be bought right now (out of stock, for example).
@@ -250,12 +257,13 @@ class EconomyManager:
             return self._send_courier(tick, bot, "return")
         return None
 
-    def _tidy(self, eco: Economy, build: Build) -> str | None:
+    def _tidy(self, eco: Economy, build: Build, laning: bool = False) -> str | None:
         carried = {s: n for s, n in eco.items.items() if s < CARRY}
         # Sell outgrown early items when the bags are nearly full.
         if eco.fountain_distance < AT_FOUNTAIN and len(eco.bags()) >= CARRY - 1:
             unused = leftovers(self._goals(eco, build), eco.owned())
-            spare = [s for s, n in carried.items() if unused[n] > 0]
+            keep = CONSUMABLES if laning else set()
+            spare = [s for s, n in carried.items() if unused[n] > 0 and n not in keep]
             if spare:
                 return f"sell {min(spare, key=lambda s: cost(carried[s]))}"
         # Items in the backpack do nothing: keep the most valuable ones in the main slots.

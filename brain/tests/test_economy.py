@@ -150,6 +150,10 @@ class FakeGame:
         elif verb in ("buy", "cbuy"):
             item = args[0]
             assert cost(item) <= self.gold, "bought without the gold"
+            if item == "item_flask" and self.t > 0:
+                self.slots[max(range(9)) if all(s in self.slots for s in range(9)) else min(s for s in range(9) if s not in self.slots)] = item
+                self.gold -= cost(item)
+                return
             if item == "item_aghanims_shard" and self.t < 900:
                 self.result = "purchase failed: 33"
                 return
@@ -286,9 +290,22 @@ def test_tries_another_skill_when_one_does_not_take():
     assert " level " in again and again.split()[-1] != line.split()[-1]
 
 
+def test_keeps_one_healing_salve_while_laning():
+    game, eco = FakeGame(LION, gold=2000), EconomyManager("b")
+    game.points, game.t = 0, 200
+    assert eco.decide(game.tick()).endswith("buy item_flask")
+    game.slots[4] = "item_flask"
+    game.token, game.result = "b:i1", "ok"
+    game.t += 1
+    assert not eco.decide(game.tick()).endswith("item_flask")
+    late = FakeGame(LION, gold=2000)
+    late.points, late.t = 0, 800
+    assert not EconomyManager("c").decide(late.tick()).endswith("item_flask")
+
+
 def test_replaces_a_used_teleport_scroll():
     game, eco = FakeGame(LION, gold=2000), EconomyManager("b")
-    game.points, game.t = 0, 300
+    game.points, game.t = 0, 900
     del game.slots[15]
     assert eco.decide(game.tick()).endswith("buy item_tpscroll")
 

@@ -90,6 +90,13 @@ CLEAR_RADIUS = 900.0  # ...and don't come back until they're this far away
 BACK_OFF_S = 2.0
 BACK_OFF_DISTANCE = 600.0
 KILL_HITS = 3.0  # chase an enemy hero with this many of our hits left
+CLEAR_ODDS = 1.3  # this far ahead, step forward to hit an enemy hero who stays out of range
+HIT_BACK_ODDS = 1.0  # when an enemy hero hits us and we're about even, hit back
+STEP_IN = 150.0  # how far forward to hit back
+SALVE = "item_flask"
+SALVE_S = 8.0  # how long a Healing Salve heals; damage from heroes and towers ends it
+SALVE_SAFE = 700.0  # no enemy hero this close when drinking one
+DRINK_HP = 0.55
 STUCK_S = 1.5  # repeat a move order if the bot hasn't moved for this long
 
 
@@ -172,6 +179,7 @@ class _Bot:
     back_off_until: float = -1e9
     creeps_on_us_until: float = -1e9
     casting_until: float = -1e9
+    healing_until: float = -1e9  # drinking a Healing Salve
 
 
 @dataclass
@@ -217,7 +225,17 @@ class LaningPolicy:
             bot.moved_at, bot.moved_from = now, me
 
         hp = tick.hp / tick.hp_max if tick.hp_max > 0 else 1.0
-        if hp < RETREAT_HP:
+        me_stats = tick.obs.me
+        if me_stats.hit_by_hero or me_stats.hit_by_tower:
+            bot.healing_until = -1e9  # that ended the salve
+        healing = now < bot.healing_until
+        if hp < DRINK_HP and not healing and not bot.retreating and self._can_drink(tick) and not me_stats.casting:
+            bot.healing_until = now + SALVE_S
+            bot.back_off_until = now + SALVE_S  # stay out of harm's way while it works
+            bot.target = bot.move_target = None
+            log.info("pid=%d %s t=%.1f hp=%.0f%%: drinks a Healing Salve", tick.pid, tick.hero.removeprefix("npc_dota_hero_"), now, hp * 100)
+            return Command.cast(SALVE, target=me_stats.id)
+        if hp < RETREAT_HP and not healing:
             bot.retreating = True
         elif hp >= RETURN_HP:
             bot.retreating = False
@@ -282,6 +300,12 @@ class LaningPolicy:
         enemies = [e for e in self._heroes(tick) if dist(pos(e), me) < FIGHT_RADIUS]
         return fight_odds(tick.hp, tick.obs.me, allies, enemies)
 
+    def _can_drink(self, tick: Tick) -> bool:
+        me = tick.obs.me
+        if me.id is None or not any(n == SALVE for n, _ in me.ready) or me.hit_by_hero or me.hit_by_tower:
+            return False
+        return all(dist(pos(tick), pos(h)) > SALVE_SAFE for h in self._heroes(tick))
+
     def _should_back_off(self, tick: Tick, hp: float, backing_off: bool) -> bool:
         odds = self._odds(tick)
         if tick.obs.me.hit_by_hero and odds < (HURT_BACK_OFF_ODDS if hp < 0.5 else BACK_OFF_ODDS):
@@ -320,7 +344,7 @@ class LaningPolicy:
         if any(c.hp <= 2 * stats.attack_damage and dist(me, pos(c)) < 900 for c in creeps):
             return None
         odds = self._odds(tick)
-        if odds < TRADE_ODDS:
+        if odds < (HIT_BACK_ODDS if stats.hit_by_hero else TRADE_ODDS):
             return None
         # Hitting a hero makes nearby enemy creeps turn on us.
         # Orb abilities don't: use one instead of a normal hit when there is one.
@@ -329,7 +353,12 @@ class LaningPolicy:
         for hero in sorted(self._heroes(tick), key=lambda h: h.hp):
             gap = max(0.0, dist(me, pos(hero)) - stats.attack_range - HULL)
             killable = hero.hp <= KILL_HITS * stats.attack_damage
-            if gap > (MAX_CHASE if killable else 50.0) or (crowded and not killable):
+            reach = 50.0
+            if killable or odds >= CLEAR_ODDS:
+                reach = MAX_CHASE
+            elif stats.hit_by_hero and odds >= HIT_BACK_ODDS:
+                reach = STEP_IN
+            if gap > reach or (crowded and not killable):
                 continue
             if self._tower_covers(tick, toward(me, pos(hero), gap)):
                 continue
